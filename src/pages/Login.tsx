@@ -1,10 +1,9 @@
 import { useState } from "react";
-import { BarChart3, Mail, Lock, ArrowRight } from "lucide-react";
+import { BarChart3, Lock, ArrowRight } from "lucide-react";
 import { useNavigate, Link, useSearchParams } from "react-router-dom";
 import { login } from "@/lib/auth";
 
 export default function Login() {
-  const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -17,7 +16,7 @@ export default function Login() {
     setError("");
     setLoading(true);
     try {
-      await login(email, password);
+      await login(import.meta.env.VITE_ADMIN_EMAIL, password);
       navigate("/dashboard");
     } catch (err: any) {
       setError(err.message || "Login failed");
@@ -50,21 +49,6 @@ export default function Login() {
           )}
 
           <form onSubmit={handleSubmit} className="space-y-4">
-            <div>
-              <label className="mb-1.5 block text-xs font-medium text-muted-foreground">Email</label>
-              <div className="relative">
-                <Mail className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                <input
-                  type="email"
-                  required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="you@example.com"
-                  className="w-full rounded-lg bg-muted py-2.5 pl-10 pr-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary"
-                />
-              </div>
-            </div>
-
             <div>
               <label className="mb-1.5 block text-xs font-medium text-muted-foreground">Password</label>
               <div className="relative">

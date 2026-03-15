@@ -23,7 +23,7 @@ export default function SettingsPage() {
             <label className="mb-1 block text-xs text-muted-foreground">Email</label>
             <input
               type="email"
-              value="user@fintrack.com"
+              value={getEmail() || "user@fintrack.com"}
               readOnly
               className="w-full rounded-lg bg-muted px-3 py-2.5 text-sm text-muted-foreground"
             />

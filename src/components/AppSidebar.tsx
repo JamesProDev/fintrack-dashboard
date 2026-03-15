@@ -55,9 +55,9 @@ export function AppSidebar() {
 
       {/* User */}
       <div className="border-t border-border px-4 py-4">
-        <p className="truncate text-xs text-muted-foreground">user@fintrack.com</p>
+        <p className="truncate text-xs text-muted-foreground">{userEmail}</p>
         <button
-          onClick={() => navigate("/login")}
+          onClick={logout}
           className="mt-2 flex items-center gap-2 text-xs text-muted-foreground transition-colors hover:text-foreground"
         >
           <LogOut className="h-3.5 w-3.5" />

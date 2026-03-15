@@ -5,6 +5,8 @@ export interface SavingsAccount {
   account_name: string;
   balance: number;
   interest_rate: number;
+  currency?: string;
+  notes?: string;
   created_at: string;
 }
 
@@ -19,6 +21,7 @@ export interface BalanceHistory {
   // joined fields
   account_name?: string;
   bank_name?: string;
+  savings_accounts?: { account_name: string; bank_name: string };
 }
 
 export interface StockHolding {
@@ -29,13 +32,15 @@ export interface StockHolding {
   shares: number;
   avg_buy_price: number;
   currency: string;
+  is_active?: boolean;
   current_price?: number;
+  created_at?: string;
 }
 
 export interface EarningsSnapshot {
   id: string;
   user_id: string;
-  date: string;
+  snapshot_date: string;
   total_value: number;
   daily_change: number;
   monthly_change: number;
@@ -47,6 +52,7 @@ export interface Notification {
   type: "success" | "alert" | "warning" | "info";
   title: string;
   message: string;
-  read: boolean;
+  is_read: boolean;
+  read?: boolean; // backwards compat
   created_at: string;
 }

@@ -8,6 +8,10 @@ export function getEmail(): string | null {
   return localStorage.getItem("fintrack_email");
 }
 
+export function getUserId(): string | null {
+  return localStorage.getItem("fintrack_user_id");
+}
+
 export function isAuthenticated(): boolean {
   return !!getToken();
 }
@@ -15,12 +19,13 @@ export function isAuthenticated(): boolean {
 export function logout() {
   localStorage.removeItem("fintrack_token");
   localStorage.removeItem("fintrack_email");
+  localStorage.removeItem("fintrack_user_id");
   window.location.href = "/login";
 }
 
 export async function authFetch(url: string, options: RequestInit = {}) {
   const token = getToken();
-  return fetch(url, {
+  const res = await fetch(url, {
     ...options,
     headers: {
       "Content-Type": "application/json",
@@ -28,6 +33,11 @@ export async function authFetch(url: string, options: RequestInit = {}) {
       ...options.headers,
     },
   });
+  if (res.status === 401) {
+    logout();
+    throw new Error("Session expired");
+  }
+  return res;
 }
 
 export async function login(email: string, password: string) {
@@ -43,6 +53,9 @@ export async function login(email: string, password: string) {
   const data = await res.json();
   localStorage.setItem("fintrack_token", data.access_token);
   localStorage.setItem("fintrack_email", email);
+  if (data.user_id) {
+    localStorage.setItem("fintrack_user_id", data.user_id);
+  }
   return data;
 }
 

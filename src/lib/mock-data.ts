@@ -25,12 +25,12 @@ export const mockStocks: StockHolding[] = [
 ];
 
 export const mockNotifications: Notification[] = [
-  { id: "n1", user_id: "u1", type: "success", title: "Dividend Received", message: "AAPL dividend of $24.50 credited to your account", read: false, created_at: "2026-03-14T10:30:00Z" },
-  { id: "n2", user_id: "u1", type: "alert", title: "TSLA Price Drop", message: "Tesla dropped 5.2% today — below your alert threshold", read: false, created_at: "2026-03-14T09:15:00Z" },
-  { id: "n3", user_id: "u1", type: "info", title: "Monthly Report Ready", message: "Your February portfolio summary is available", read: false, created_at: "2026-03-13T18:00:00Z" },
-  { id: "n4", user_id: "u1", type: "warning", title: "Interest Rate Change", message: "Ally Bank reduced HYSA rate from 4.5% to 4.25%", read: true, created_at: "2026-03-12T14:00:00Z" },
-  { id: "n5", user_id: "u1", type: "success", title: "Goal Reached", message: "Emergency fund has reached your $12,500 target!", read: true, created_at: "2026-03-11T11:00:00Z" },
-  { id: "n6", user_id: "u1", type: "info", title: "New Feature", message: "You can now track crypto holdings in FinTrack", read: true, created_at: "2026-03-10T08:00:00Z" },
+  { id: "n1", user_id: "u1", type: "success", title: "Dividend Received", message: "AAPL dividend of $24.50 credited to your account", read: false, is_read: false, created_at: "2026-03-14T10:30:00Z" },
+  { id: "n2", user_id: "u1", type: "alert", title: "TSLA Price Drop", message: "Tesla dropped 5.2% today — below your alert threshold", read: false, is_read: false, created_at: "2026-03-14T09:15:00Z" },
+  { id: "n3", user_id: "u1", type: "info", title: "Monthly Report Ready", message: "Your February portfolio summary is available", read: false, is_read: false, created_at: "2026-03-13T18:00:00Z" },
+  { id: "n4", user_id: "u1", type: "warning", title: "Interest Rate Change", message: "Ally Bank reduced HYSA rate from 4.5% to 4.25%", read: true, is_read: true, created_at: "2026-03-12T14:00:00Z" },
+  { id: "n5", user_id: "u1", type: "success", title: "Goal Reached", message: "Emergency fund has reached your $12,500 target!", read: true, is_read: true, created_at: "2026-03-11T11:00:00Z" },
+  { id: "n6", user_id: "u1", type: "info", title: "New Feature", message: "You can now track crypto holdings in FinTrack", read: true, is_read: true, created_at: "2026-03-10T08:00:00Z" },
 ];
 
 export const mockPortfolioHistory = [

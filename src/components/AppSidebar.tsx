@@ -1,6 +1,7 @@
-import { useLocation, Link, useNavigate } from "react-router-dom";
+import { useLocation, Link } from "react-router-dom";
 import { LayoutDashboard, Landmark, TrendingUp, Bell, Settings, LogOut, BarChart3 } from "lucide-react";
 import { mockNotifications } from "@/lib/mock-data";
+import { logout, getEmail } from "@/lib/auth";
 
 const navItems = [
   { title: "Dashboard", url: "/dashboard", icon: LayoutDashboard },
@@ -12,8 +13,8 @@ const navItems = [
 
 export function AppSidebar() {
   const location = useLocation();
-  const navigate = useNavigate();
   const unreadCount = mockNotifications.filter((n) => !n.read).length;
+  const userEmail = getEmail() || "user@fintrack.com";
 
   return (
     <aside className="fixed left-0 top-0 z-40 flex h-screen w-60 flex-col bg-card shadow-stroke">
@@ -54,9 +55,9 @@ export function AppSidebar() {
 
       {/* User */}
       <div className="border-t border-border px-4 py-4">
-        <p className="truncate text-xs text-muted-foreground">user@fintrack.com</p>
+        <p className="truncate text-xs text-muted-foreground">{userEmail}</p>
         <button
-          onClick={() => navigate("/login")}
+          onClick={logout}
           className="mt-2 flex items-center gap-2 text-xs text-muted-foreground transition-colors hover:text-foreground"
         >
           <LogOut className="h-3.5 w-3.5" />

@@ -1,45 +1,53 @@
 import { useState } from "react";
 import { BarChart3, Mail, Lock, ArrowRight } from "lucide-react";
+import { useNavigate, Link, useSearchParams } from "react-router-dom";
+import { login } from "@/lib/auth";
 
 export default function Login() {
-  const [isLogin, setIsLogin] = useState(true);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const resetSuccess = searchParams.get("reset") === "success";
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    // Mock: just redirect
-    window.location.href = "/dashboard";
+    setError("");
+    setLoading(true);
+    try {
+      await login(email, password);
+      navigate("/dashboard");
+    } catch (err: any) {
+      setError(err.message || "Login failed");
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-background px-4">
       <div className="w-full max-w-sm">
-        {/* Logo */}
         <div className="mb-8 flex items-center justify-center gap-2.5">
           <BarChart3 className="h-8 w-8 text-primary" />
           <span className="text-2xl font-semibold tracking-tight text-foreground">FinTrack</span>
         </div>
 
-        {/* Card */}
         <div className="rounded-xl bg-card p-6 shadow-elevation">
-          {/* Tabs */}
-          <div className="mb-6 flex gap-1 rounded-lg bg-muted p-1">
-            {["Login", "Sign Up"].map((tab) => {
-              const active = tab === "Login" ? isLogin : !isLogin;
-              return (
-                <button
-                  key={tab}
-                  onClick={() => setIsLogin(tab === "Login")}
-                  className={`flex-1 rounded-md py-2 text-sm font-medium transition-colors ${
-                    active ? "bg-card text-foreground shadow-stroke" : "text-muted-foreground"
-                  }`}
-                >
-                  {tab}
-                </button>
-              );
-            })}
-          </div>
+          <h2 className="mb-5 text-center text-base font-medium text-foreground">Sign in to your account</h2>
+
+          {resetSuccess && (
+            <div className="mb-4 rounded-lg bg-primary/10 px-3 py-2 text-xs text-primary">
+              Password reset successfully. Please sign in.
+            </div>
+          )}
+
+          {error && (
+            <div className="mb-4 rounded-lg bg-destructive/10 px-3 py-2 text-xs text-destructive">
+              {error}
+            </div>
+          )}
 
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
@@ -48,6 +56,7 @@ export default function Login() {
                 <Mail className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
                 <input
                   type="email"
+                  required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="you@example.com"
@@ -62,6 +71,7 @@ export default function Login() {
                 <Lock className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
                 <input
                   type="password"
+                  required
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="••••••••"
@@ -72,20 +82,20 @@ export default function Login() {
 
             <button
               type="submit"
-              className="flex w-full items-center justify-center gap-2 rounded-lg bg-primary py-2.5 text-sm font-medium text-primary-foreground transition-all hover:brightness-110 active:scale-[0.98]"
+              disabled={loading}
+              className="flex w-full items-center justify-center gap-2 rounded-lg bg-primary py-2.5 text-sm font-medium text-primary-foreground transition-all hover:brightness-110 active:scale-[0.98] disabled:opacity-50"
             >
-              {isLogin ? "Sign In" : "Create Account"}
-              <ArrowRight className="h-4 w-4" />
+              {loading ? "Signing in…" : "Sign In"}
+              {!loading && <ArrowRight className="h-4 w-4" />}
             </button>
           </form>
-        </div>
 
-        <p className="mt-4 text-center text-xs text-muted-foreground">
-          {isLogin ? "Don't have an account?" : "Already have an account?"}{" "}
-          <button onClick={() => setIsLogin(!isLogin)} className="text-primary hover:underline">
-            {isLogin ? "Sign up" : "Sign in"}
-          </button>
-        </p>
+          <div className="mt-4 text-center">
+            <Link to="/forgot-password" className="text-xs text-primary hover:underline">
+              Forgot password?
+            </Link>
+          </div>
+        </div>
       </div>
     </div>
   );

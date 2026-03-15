@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { User, Shield, AlertTriangle } from "lucide-react";
+import { getEmail } from "@/lib/auth";
 
 export default function SettingsPage() {
   const [currency, setCurrency] = useState("USD");
@@ -22,7 +23,7 @@ export default function SettingsPage() {
             <label className="mb-1 block text-xs text-muted-foreground">Email</label>
             <input
               type="email"
-              value="user@fintrack.com"
+              value={getEmail() || "user@fintrack.com"}
               readOnly
               className="w-full rounded-lg bg-muted px-3 py-2.5 text-sm text-muted-foreground"
             />

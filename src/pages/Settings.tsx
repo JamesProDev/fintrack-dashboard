@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { User, Shield, AlertTriangle } from "lucide-react";
+import { getEmail } from "@/lib/auth";
 
 export default function SettingsPage() {
   const [currency, setCurrency] = useState("USD");

@@ -13,8 +13,8 @@ const navItems = [
 
 export function AppSidebar() {
   const location = useLocation();
-  const navigate = useNavigate();
   const unreadCount = mockNotifications.filter((n) => !n.read).length;
+  const userEmail = getEmail() || "user@fintrack.com";
 
   return (
     <aside className="fixed left-0 top-0 z-40 flex h-screen w-60 flex-col bg-card shadow-stroke">

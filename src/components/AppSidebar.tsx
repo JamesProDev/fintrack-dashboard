@@ -1,6 +1,7 @@
-import { useLocation, Link, useNavigate } from "react-router-dom";
+import { useLocation, Link } from "react-router-dom";
 import { LayoutDashboard, Landmark, TrendingUp, Bell, Settings, LogOut, BarChart3 } from "lucide-react";
 import { mockNotifications } from "@/lib/mock-data";
+import { logout, getEmail } from "@/lib/auth";
 
 const navItems = [
   { title: "Dashboard", url: "/dashboard", icon: LayoutDashboard },

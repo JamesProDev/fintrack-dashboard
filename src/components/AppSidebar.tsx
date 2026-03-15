@@ -1,23 +1,12 @@
 import { useLocation, Link } from "react-router-dom";
 import { useState, useEffect } from "react";
 import {
-  LayoutDashboard,
-  Landmark,
-  TrendingUp,
-  Bell,
-  Settings,
-  LogOut,
-  BarChart3,
-  LineChart,
-  CreditCard,
-  Bitcoin,
-  History,
-  Table2,
-  ChevronDown,
-  ChevronRight,
+  LayoutDashboard, Landmark, TrendingUp, Bell, Settings,
+  LogOut, BarChart3, LineChart, CreditCard, Bitcoin,
+  History, Table2, ChevronDown, ChevronRight,
 } from "lucide-react";
-import { supabase } from "@/lib/supabase";
-import { logout, getEmail, getUserId } from "@/lib/auth";
+import { supabase, getWorkspaceId } from "@/lib/supabase";
+import { logout, getEmail, getFullName } from "@/lib/auth";
 
 const navItems = [
   { title: "Dashboard", url: "/dashboard", icon: LayoutDashboard },
@@ -43,9 +32,9 @@ export function AppSidebar() {
   const [unreadCount, setUnreadCount] = useState(0);
   const [expanded, setExpanded] = useState(false);
   const userEmail = getEmail() || "user@fintrack.com";
-  const userId = getUserId();
+  const fullName = getFullName();
+  const workspaceId = getWorkspaceId();
 
-  // Auto expand when navigating to an accounts sub page
   useEffect(() => {
     if (location.pathname.startsWith("/accounts")) {
       setExpanded(true);
@@ -53,13 +42,13 @@ export function AppSidebar() {
   }, [location.pathname]);
 
   useEffect(() => {
-    if (!userId) return;
+    if (!workspaceId) return;
 
     async function fetchUnread() {
       const { count } = await supabase
         .from("notifications")
         .select("*", { count: "exact", head: true })
-        .eq("user_id", userId!)
+        .eq("workspace_id", workspaceId!)
         .eq("is_read", false);
       setUnreadCount(count || 0);
     }
@@ -74,7 +63,7 @@ export function AppSidebar() {
           event: "*",
           schema: "public",
           table: "notifications",
-          filter: `user_id=eq.${userId}`,
+          filter: `workspace_id=eq.${workspaceId}`,
         },
         () => { fetchUnread(); }
       )
@@ -86,19 +75,15 @@ export function AppSidebar() {
       supabase.removeChannel(channel);
       clearInterval(interval);
     };
-  }, [userId]);
+  }, [workspaceId]);
 
   return (
     <aside className="fixed left-0 top-0 z-40 flex h-screen w-60 flex-col bg-card shadow-stroke">
-      {/* Logo */}
       <div className="flex items-center gap-2.5 px-6 py-5">
         <BarChart3 className="h-6 w-6 text-primary" />
-        <span className="text-lg font-semibold tracking-tight text-foreground">
-          FinTrack
-        </span>
+        <span className="text-lg font-semibold tracking-tight text-foreground">FinTrack</span>
       </div>
 
-      {/* Nav */}
       <nav className="flex-1 space-y-0.5 overflow-y-auto px-3 pt-2">
         {navItems.map((item) => {
           const active = location.pathname === item.url;
@@ -108,7 +93,6 @@ export function AppSidebar() {
           if (hasChildren) {
             return (
               <div key={item.url}>
-                {/* Parent row — clicking toggles expand, does NOT navigate */}
                 <button
                   onClick={() => setExpanded((prev) => !prev)}
                   className={`group relative flex w-full items-center gap-3 rounded-md px-3 py-2.5 text-sm transition-colors duration-150 ${
@@ -129,10 +113,8 @@ export function AppSidebar() {
                   )}
                 </button>
 
-                {/* Sub items */}
                 {expanded && (
                   <div className="ml-4 mt-0.5 space-y-0.5 border-l border-border pl-3">
-                    {/* Main accounts link */}
                     <Link
                       to={item.url}
                       className={`flex items-center gap-2 rounded-md px-2 py-2 text-xs transition-colors ${
@@ -144,8 +126,6 @@ export function AppSidebar() {
                       <item.icon className="h-3.5 w-3.5 shrink-0" />
                       Accounts
                     </Link>
-
-                    {/* Children */}
                     {item.children!.map((child) => {
                       const childActive = location.pathname === child.url;
                       return (
@@ -169,7 +149,6 @@ export function AppSidebar() {
             );
           }
 
-          // Regular nav item
           return (
             <Link
               key={item.url}
@@ -195,8 +174,8 @@ export function AppSidebar() {
         })}
       </nav>
 
-      {/* User */}
       <div className="border-t border-border px-4 py-4">
+        <p className="truncate text-xs font-medium text-foreground">{fullName}</p>
         <p className="truncate text-xs text-muted-foreground">{userEmail}</p>
         <button
           onClick={logout}

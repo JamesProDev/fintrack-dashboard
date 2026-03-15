@@ -1,89 +1,187 @@
 const API_URL = import.meta.env.VITE_API_URL || "";
 
-export function getToken(): string | null {
-  return localStorage.getItem("fintrack_token");
-}
+const TOKEN_KEY = "fintrack_token";
+const USER_ID_KEY = "fintrack_user_id";
+const EMAIL_KEY = "fintrack_email";
+const FULL_NAME_KEY = "fintrack_full_name";
+const WORKSPACE_ID_KEY = "fintrack_workspace_id";
+const ROLE_KEY = "fintrack_role";
 
-export function getEmail(): string | null {
-  return localStorage.getItem("fintrack_email");
+// ─── Storage helpers ──────────────────────────────────────────────
+export function getToken(): string | null {
+  return localStorage.getItem(TOKEN_KEY);
 }
 
 export function getUserId(): string | null {
-  return localStorage.getItem("fintrack_user_id");
+  return localStorage.getItem(USER_ID_KEY);
+}
+
+export function getEmail(): string | null {
+  return localStorage.getItem(EMAIL_KEY);
+}
+
+export function getFullName(): string | null {
+  return localStorage.getItem(FULL_NAME_KEY);
+}
+
+export function getWorkspaceId(): string | null {
+  return localStorage.getItem(WORKSPACE_ID_KEY);
+}
+
+export function getRole(): string | null {
+  return localStorage.getItem(ROLE_KEY);
 }
 
 export function isAuthenticated(): boolean {
   return !!getToken();
 }
 
-export function logout() {
-  localStorage.removeItem("fintrack_token");
-  localStorage.removeItem("fintrack_email");
-  localStorage.removeItem("fintrack_user_id");
+export function logout(): void {
+  localStorage.removeItem(TOKEN_KEY);
+  localStorage.removeItem(USER_ID_KEY);
+  localStorage.removeItem(EMAIL_KEY);
+  localStorage.removeItem(FULL_NAME_KEY);
+  localStorage.removeItem(WORKSPACE_ID_KEY);
+  localStorage.removeItem(ROLE_KEY);
   window.location.href = "/login";
 }
 
-export async function authFetch(url: string, options: RequestInit = {}) {
+function saveSession(data: {
+  access_token: string;
+  user_id: string;
+  email: string;
+  full_name: string;
+  workspace_id: string;
+  role: string;
+}) {
+  localStorage.setItem(TOKEN_KEY, data.access_token);
+  localStorage.setItem(USER_ID_KEY, data.user_id);
+  localStorage.setItem(EMAIL_KEY, data.email);
+  localStorage.setItem(FULL_NAME_KEY, data.full_name);
+  localStorage.setItem(WORKSPACE_ID_KEY, data.workspace_id);
+  localStorage.setItem(ROLE_KEY, data.role);
+}
+
+// ─── Auth fetch (attaches token) ──────────────────────────────────
+export async function authFetch(url: string, options: RequestInit = {}): Promise<Response> {
   const token = getToken();
-  const res = await fetch(url, {
+  return fetch(url, {
     ...options,
     headers: {
-      "Content-Type": "application/json",
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...options.headers,
+      "Content-Type": "application/json",
+      Authorization: token ? `Bearer ${token}` : "",
     },
   });
-  if (res.status === 401) {
-    // Only logout if backend auth endpoint rejects — not for missing stock prices
-    if (url.includes("/api/auth")) {
-      logout();
-    }
-    throw new Error("Unauthorized");
-  }
-  return res;
 }
 
-export async function login(email: string, password: string) {
-  const res = await fetch(`${API_URL}/api/auth/login`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ email, password }),
-  });
-  if (!res.ok) {
-    const data = await res.json().catch(() => ({}));
-    throw new Error(data.detail || data.message || "Login failed");
+// ─── Sign Up ──────────────────────────────────────────────────────
+export async function signup(data: {
+  email: string;
+  password: string;
+  full_name: string;
+  invite_code?: string;
+}): Promise<{ success: boolean; error?: string }> {
+  try {
+    const res = await fetch(`${API_URL}/api/auth/signup`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(data),
+    });
+    const json = await res.json();
+    if (!res.ok) return { success: false, error: json.detail || "Signup failed" };
+    return { success: true };
+  } catch {
+    return { success: false, error: "Network error" };
   }
-  const data = await res.json();
-  localStorage.setItem("fintrack_token", data.access_token);
-  localStorage.setItem("fintrack_email", data.email || email);
-  if (data.user_id) {
-    localStorage.setItem("fintrack_user_id", data.user_id);
-  }
-  return data;
 }
 
-export async function forgotPassword(email: string) {
-  const res = await fetch(`${API_URL}/api/auth/forgot-password`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ email }),
-  });
-  if (!res.ok) {
-    const data = await res.json().catch(() => ({}));
-    throw new Error(data.detail || data.message || "Request failed");
+// ─── Login step 1 (password → triggers 2FA email) ─────────────────
+export async function login(email: string, password: string): Promise<{
+  success: boolean;
+  requires_2fa?: boolean;
+  email?: string;
+  error?: string;
+}> {
+  try {
+    const res = await fetch(`${API_URL}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, password }),
+    });
+    const json = await res.json();
+    if (!res.ok) return { success: false, error: json.detail || "Login failed" };
+    return { success: true, requires_2fa: true, email: json.email };
+  } catch {
+    return { success: false, error: "Network error" };
   }
-  return res.json();
 }
 
-export async function resetPassword(token: string, new_password: string) {
-  const res = await fetch(`${API_URL}/api/auth/reset-password`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ token, new_password }),
-  });
-  if (!res.ok) {
-    const data = await res.json().catch(() => ({}));
-    throw new Error(data.detail || data.message || "Reset failed");
+// ─── Login step 2 (verify 2FA code) ──────────────────────────────
+export async function verify2FA(email: string, code: string): Promise<{
+  success: boolean;
+  error?: string;
+}> {
+  try {
+    const res = await fetch(`${API_URL}/api/auth/verify-2fa`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, code }),
+    });
+    const json = await res.json();
+    if (!res.ok) return { success: false, error: json.detail || "Invalid code" };
+    saveSession(json);
+    return { success: true };
+  } catch {
+    return { success: false, error: "Network error" };
   }
-  return res.json();
+}
+
+// ─── Forgot password ──────────────────────────────────────────────
+export async function forgotPassword(email: string): Promise<{
+  success: boolean;
+  error?: string;
+}> {
+  try {
+    const res = await fetch(`${API_URL}/api/auth/forgot-password`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email }),
+    });
+    const json = await res.json();
+    if (!res.ok) return { success: false, error: json.detail || "Failed" };
+    return { success: true };
+  } catch {
+    return { success: false, error: "Network error" };
+  }
+}
+
+// ─── Reset password ───────────────────────────────────────────────
+export async function resetPassword(token: string, new_password: string): Promise<{
+  success: boolean;
+  error?: string;
+}> {
+  try {
+    const res = await fetch(`${API_URL}/api/auth/reset-password`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token, new_password }),
+    });
+    const json = await res.json();
+    if (!res.ok) return { success: false, error: json.detail || "Failed" };
+    return { success: true };
+  } catch {
+    return { success: false, error: "Network error" };
+  }
+}
+
+// ─── Get workspace info ───────────────────────────────────────────
+export async function getWorkspaceInfo(): Promise<any> {
+  try {
+    const res = await authFetch(`${API_URL}/api/auth/workspace-info`);
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
 }

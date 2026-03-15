@@ -1,130 +1,232 @@
-import { useState } from "react";
-import { User, Shield, AlertTriangle } from "lucide-react";
-import { getEmail } from "@/lib/auth";
+import { useState, useEffect, useCallback } from "react";
+import { Copy, Check, Users, Shield, LogOut, RefreshCw, Mail, Crown, User, Activity } from "lucide-react";
+import { getWorkspaceInfo, getFullName, getEmail, getRole, getUserId, logout } from "@/lib/auth";
+import { formatDate } from "@/lib/format";
+import { toast } from "sonner";
 
-export default function SettingsPage() {
-  const [currency, setCurrency] = useState("USD");
-  const [emailAlerts, setEmailAlerts] = useState(true);
-  const [dailySummary, setDailySummary] = useState(false);
-  const [deleteConfirm, setDeleteConfirm] = useState(false);
+export default function Settings() {
+  const [workspace, setWorkspace] = useState<any>(null);
+  const [members, setMembers] = useState<any[]>([]);
+  const [activityLog, setActivityLog] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [copied, setCopied] = useState(false);
+
+  const fullName = getFullName();
+  const email = getEmail();
+  const role = getRole();
+  const userId = getUserId();
+
+  const fetchWorkspace = useCallback(async () => {
+    setLoading(true);
+    const data = await getWorkspaceInfo();
+    if (data) {
+      setWorkspace(data.workspace);
+      setMembers(data.members || []);
+    }
+    setLoading(false);
+  }, []);
+
+  const fetchActivity = useCallback(async () => {
+    if (!workspace?.id) return;
+    try {
+      const { supabase } = await import("@/lib/supabase");
+      const { data } = await supabase
+        .from("activity_log")
+        .select("*")
+        .eq("workspace_id", workspace.id)
+        .order("created_at", { ascending: false })
+        .limit(30);
+      setActivityLog(data || []);
+    } catch {}
+  }, [workspace?.id]);
+
+  useEffect(() => { fetchWorkspace(); }, [fetchWorkspace]);
+  useEffect(() => { if (workspace?.id) fetchActivity(); }, [workspace?.id, fetchActivity]);
+
+  const copyInviteCode = () => {
+    if (!workspace?.invite_code) return;
+    navigator.clipboard.writeText(workspace.invite_code);
+    setCopied(true);
+    toast.success("Invite code copied to clipboard");
+    setTimeout(() => setCopied(false), 2000);
+  };
 
   return (
-    <div className="space-y-6 max-w-2xl">
-      <h1 className="text-xl font-semibold tracking-tight text-foreground">Settings</h1>
+    <div className="space-y-6">
 
-      {/* Profile */}
-      <section className="rounded-lg bg-card p-5 shadow-stroke">
-        <div className="flex items-center gap-3 mb-4">
-          <User className="h-4 w-4 text-muted-foreground" />
-          <h2 className="text-sm font-medium text-foreground">Profile</h2>
+      <div>
+        <h1 className="text-xl font-semibold tracking-tight text-foreground">Settings</h1>
+        <p className="mt-0.5 text-xs text-muted-foreground">Manage your account and workspace</p>
+      </div>
+
+      <div className="rounded-lg bg-card p-5 shadow-stroke">
+        <h3 className="mb-4 text-sm font-medium text-foreground">Your Profile</h3>
+        <div className="flex items-center gap-4">
+          <div className="flex h-14 w-14 items-center justify-center rounded-full bg-primary/10 text-xl font-bold text-primary">
+            {fullName?.charAt(0).toUpperCase() || "?"}
+          </div>
+          <div className="flex-1">
+            <p className="text-sm font-semibold text-foreground">{fullName}</p>
+            <p className="text-xs text-muted-foreground">{email}</p>
+            <div className="mt-1 flex items-center gap-1.5">
+              {role === "owner" ? (
+                <span className="flex items-center gap-1 rounded-full bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-500">
+                  <Crown className="h-3 w-3" /><span>Owner</span>
+                </span>
+              ) : (
+                <span className="flex items-center gap-1 rounded-full bg-indigo-500/10 px-2 py-0.5 text-[11px] font-medium text-indigo-400">
+                  <User className="h-3 w-3" /><span>Member</span>
+                </span>
+              )}
+            </div>
+          </div>
         </div>
-        <div className="space-y-3">
-          <div>
-            <label className="mb-1 block text-xs text-muted-foreground">Email</label>
-            <input
-              type="email"
-              value={getEmail() || "user@fintrack.com"}
-              readOnly
-              className="w-full rounded-lg bg-muted px-3 py-2.5 text-sm text-muted-foreground"
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-xs text-muted-foreground">New Password</label>
-            <input
-              type="password"
-              placeholder="••••••••"
-              className="w-full rounded-lg bg-muted px-3 py-2.5 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary"
-            />
-          </div>
-          <button className="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-all hover:brightness-110 active:scale-[0.98]">
-            Update Password
+      </div>
+
+      <div className="rounded-lg bg-card p-5 shadow-stroke">
+        <div className="mb-4 flex items-center justify-between">
+          <h3 className="text-sm font-medium text-foreground">Workspace</h3>
+          <button onClick={fetchWorkspace} disabled={loading} className="flex items-center gap-1.5 rounded-lg bg-muted px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-accent disabled:opacity-50">
+            <RefreshCw className={`h-3 w-3 ${loading ? "animate-spin" : ""}`} /><span>Refresh</span>
           </button>
         </div>
-      </section>
+        {loading ? (
+          <div className="space-y-3">
+            {[1, 2].map((i) => (<div key={i} className="h-12 animate-pulse rounded-lg bg-muted" />))}
+          </div>
+        ) : workspace ? (
+          <div className="space-y-4">
+            <div className="rounded-lg border border-border bg-muted/40 px-4 py-3">
+              <p className="text-[11px] text-muted-foreground">Workspace Name</p>
+              <p className="mt-0.5 text-sm font-semibold text-foreground">{workspace.name}</p>
+            </div>
+            <div className="rounded-lg border border-primary/20 bg-primary/5 px-4 py-3">
+              <p className="text-[11px] text-muted-foreground">Invite Code</p>
+              <p className="mt-0.5 text-xs text-muted-foreground">Share this code with your partner to join your workspace</p>
+              <div className="mt-2 flex items-center gap-2">
+                <code className="flex-1 rounded-lg border border-border bg-muted px-3 py-2 font-mono text-sm font-bold tracking-widest text-foreground">{workspace.invite_code}</code>
+                <button onClick={copyInviteCode} className="flex h-9 w-9 items-center justify-center rounded-lg border border-border bg-muted transition-colors hover:bg-accent">
+                  {copied ? (<Check className="h-4 w-4 text-primary" />) : (<Copy className="h-4 w-4 text-muted-foreground" />)}
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <p className="text-sm text-muted-foreground">No workspace found</p>
+        )}
+      </div>
 
-      {/* Preferences */}
-      <section className="rounded-lg bg-card p-5 shadow-stroke">
-        <div className="flex items-center gap-3 mb-4">
+      <div className="rounded-lg bg-card p-5 shadow-stroke">
+        <div className="mb-4 flex items-center gap-2">
+          <Users className="h-4 w-4 text-muted-foreground" />
+          <h3 className="text-sm font-medium text-foreground">
+            Team Members
+            <span className="ml-2 rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">{members.length}</span>
+          </h3>
+        </div>
+        {loading ? (
+          <div className="space-y-2">
+            {[1, 2].map((i) => (<div key={i} className="h-12 animate-pulse rounded-lg bg-muted" />))}
+          </div>
+        ) : members.length === 0 ? (
+          <p className="py-4 text-center text-xs text-muted-foreground">No members yet</p>
+        ) : (
+          <div className="space-y-2">
+            {members.map((member) => (
+              <div key={member.id} className={`flex items-center gap-3 rounded-lg px-3 py-2.5 ${member.id === userId ? "bg-primary/5 border border-primary/20" : "bg-muted/40"}`}>
+                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary/10 text-sm font-bold text-primary">
+                  {member.full_name?.charAt(0).toUpperCase() || "?"}
+                </div>
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <p className="text-xs font-medium text-foreground truncate">{member.full_name}</p>
+                    {member.id === userId && (
+                      <span className="rounded-full bg-primary/10 px-1.5 py-0.5 text-[10px] text-primary">You</span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1 mt-0.5">
+                    <Mail className="h-2.5 w-2.5 text-muted-foreground" />
+                    <p className="text-[11px] text-muted-foreground truncate">{member.email}</p>
+                  </div>
+                </div>
+                <div className="flex shrink-0 flex-col items-end gap-1">
+                  {member.role === "owner" ? (
+                    <span className="flex items-center gap-1 rounded-full bg-amber-500/10 px-2 py-0.5 text-[10px] font-medium text-amber-500">
+                      <Crown className="h-2.5 w-2.5" /><span>Owner</span>
+                    </span>
+                  ) : (
+                    <span className="flex items-center gap-1 rounded-full bg-indigo-500/10 px-2 py-0.5 text-[10px] font-medium text-indigo-400">
+                      <User className="h-2.5 w-2.5" /><span>Member</span>
+                    </span>
+                  )}
+                  <p className="text-[10px] text-muted-foreground">Joined {formatDate(member.created_at)}</p>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div className="rounded-lg bg-card p-5 shadow-stroke">
+        <div className="mb-4 flex items-center gap-2">
           <Shield className="h-4 w-4 text-muted-foreground" />
-          <h2 className="text-sm font-medium text-foreground">Preferences</h2>
+          <h3 className="text-sm font-medium text-foreground">Recent Activity</h3>
         </div>
-        <div className="space-y-4">
-          <div>
-            <label className="mb-1 block text-xs text-muted-foreground">Default Currency</label>
-            <select
-              value={currency}
-              onChange={(e) => setCurrency(e.target.value)}
-              className="w-full rounded-lg bg-muted px-3 py-2.5 text-sm text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
-            >
-              <option value="USD">USD — US Dollar</option>
-              <option value="EUR">EUR — Euro</option>
-              <option value="GBP">GBP — British Pound</option>
-            </select>
+        {activityLog.length === 0 ? (
+          <p className="py-4 text-center text-xs text-muted-foreground">No activity yet</p>
+        ) : (
+          <div className="space-y-1">
+            {activityLog.map((log) => (
+              <div key={log.id} className="flex items-start gap-3 rounded-lg px-3 py-2.5 transition-colors hover:bg-accent/30">
+                <div className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-muted">
+                  <Activity className="h-3 w-3 text-muted-foreground" />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <p className="text-xs font-medium text-foreground">{log.user_name}</p>
+                    <span className="text-[11px] text-muted-foreground">{log.action}</span>
+                    {log.entity_name && (
+                      <span className="text-[11px] font-medium text-foreground truncate">{log.entity_name}</span>
+                    )}
+                  </div>
+                  {log.details && (
+                    <p className="text-[11px] text-muted-foreground truncate">{log.details}</p>
+                  )}
+                </div>
+                <p className="shrink-0 text-[11px] text-muted-foreground">{formatDate(log.created_at)}</p>
+              </div>
+            ))}
           </div>
+        )}
+      </div>
 
-          <div className="flex items-center justify-between">
+      <div className="rounded-lg bg-card p-5 shadow-stroke">
+        <h3 className="mb-4 text-sm font-medium text-foreground">Security</h3>
+        <div className="space-y-3">
+          <div className="flex items-center justify-between rounded-lg bg-muted/40 px-4 py-3">
             <div>
-              <p className="text-sm text-foreground">Email alerts on big moves</p>
-              <p className="text-xs text-muted-foreground">Get notified when a stock moves 5%+</p>
+              <p className="text-xs font-medium text-foreground">Two-Factor Authentication</p>
+              <p className="text-[11px] text-muted-foreground">Email code sent on every login</p>
             </div>
-            <Toggle checked={emailAlerts} onChange={setEmailAlerts} />
+            <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">Enabled</span>
           </div>
-
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between rounded-lg bg-muted/40 px-4 py-3">
             <div>
-              <p className="text-sm text-foreground">Daily summary email</p>
-              <p className="text-xs text-muted-foreground">Receive a daily portfolio recap</p>
+              <p className="text-xs font-medium text-foreground">Password</p>
+              <p className="text-[11px] text-muted-foreground">Change via forgot password on login page</p>
             </div>
-            <Toggle checked={dailySummary} onChange={setDailySummary} />
+            <a href="/forgot-password" className="rounded-lg bg-muted px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-accent">Reset</a>
           </div>
         </div>
-      </section>
+      </div>
 
-      {/* Danger Zone */}
-      <section className="rounded-lg bg-card p-5 shadow-stroke border border-destructive/20">
-        <div className="flex items-center gap-3 mb-4">
-          <AlertTriangle className="h-4 w-4 text-destructive" />
-          <h2 className="text-sm font-medium text-destructive">Danger Zone</h2>
-        </div>
-        <p className="text-xs text-muted-foreground mb-3">
-          Permanently delete your account and all associated data. This cannot be undone.
-        </p>
-        <button
-          onClick={() => setDeleteConfirm(true)}
-          className="rounded-lg bg-destructive/10 px-4 py-2 text-sm font-medium text-destructive transition-colors hover:bg-destructive/20"
-        >
-          Delete Account
+      <div className="rounded-lg bg-card p-5 shadow-stroke">
+        <h3 className="mb-4 text-sm font-medium text-foreground">Session</h3>
+        <button onClick={logout} className="flex items-center gap-2 rounded-lg bg-destructive/10 px-4 py-2.5 text-sm font-medium text-destructive transition-colors hover:bg-destructive/20">
+          <LogOut className="h-4 w-4" /><span>Sign Out</span>
         </button>
-      </section>
+      </div>
 
-      {/* Delete Confirm */}
-      {deleteConfirm && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 backdrop-blur-sm" onClick={() => setDeleteConfirm(false)}>
-          <div onClick={(e) => e.stopPropagation()} className="w-full max-w-md rounded-xl bg-card p-6 shadow-elevation animate-in fade-in zoom-in-95">
-            <h2 className="mb-2 text-base font-semibold text-foreground">Delete Account</h2>
-            <p className="text-sm text-muted-foreground">This will permanently delete your account, all savings data, stock holdings, and history. Are you absolutely sure?</p>
-            <div className="mt-4 flex gap-2">
-              <button onClick={() => setDeleteConfirm(false)} className="flex-1 rounded-lg bg-muted py-2.5 text-sm font-medium text-foreground">Cancel</button>
-              <button className="flex-1 rounded-lg bg-destructive py-2.5 text-sm font-medium text-destructive-foreground hover:brightness-110">Delete Forever</button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
-  );
-}
-
-function Toggle({ checked, onChange }: { checked: boolean; onChange: (v: boolean) => void }) {
-  return (
-    <button
-      onClick={() => onChange(!checked)}
-      className={`relative h-6 w-11 rounded-full transition-colors ${checked ? "bg-primary" : "bg-muted"}`}
-    >
-      <span
-        className={`absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-foreground transition-transform ${
-          checked ? "translate-x-5" : ""
-        }`}
-      />
-    </button>
   );
 }

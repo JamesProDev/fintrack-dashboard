@@ -1,7 +1,8 @@
 import { useLocation, Link } from "react-router-dom";
+import { useState, useEffect } from "react";
 import { LayoutDashboard, Landmark, TrendingUp, Bell, Settings, LogOut, BarChart3 } from "lucide-react";
-import { mockNotifications } from "@/lib/mock-data";
-import { logout, getEmail } from "@/lib/auth";
+import { supabase } from "@/lib/supabase";
+import { logout, getEmail, getUserId } from "@/lib/auth";
 
 const navItems = [
   { title: "Dashboard", url: "/dashboard", icon: LayoutDashboard },
@@ -13,8 +14,33 @@ const navItems = [
 
 export function AppSidebar() {
   const location = useLocation();
-  const unreadCount = mockNotifications.filter((n) => !n.read).length;
+  const [unreadCount, setUnreadCount] = useState(0);
   const userEmail = getEmail() || "user@fintrack.com";
+  const userId = getUserId();
+
+  useEffect(() => {
+    if (!userId) return;
+    async function fetchUnread() {
+      const { count } = await supabase
+        .from("notifications")
+        .select("*", { count: "exact", head: true })
+        .eq("user_id", userId!)
+        .eq("is_read", false);
+      setUnreadCount(count || 0);
+    }
+    fetchUnread();
+
+    const channel = supabase
+      .channel("sidebar-notif-count")
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "notifications", filter: `user_id=eq.${userId}` },
+        () => { fetchUnread(); }
+      )
+      .subscribe();
+
+    return () => { supabase.removeChannel(channel); };
+  }, [userId]);
 
   return (
     <aside className="fixed left-0 top-0 z-40 flex h-screen w-60 flex-col bg-card shadow-stroke">

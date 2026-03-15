@@ -1,0 +1,857 @@
+import { useState, useEffect, useCallback } from "react";
+import { Plus, Wallet, Pencil, Trash2, X, ArrowLeftRight, ChevronRight } from "lucide-react";
+import { supabase } from "@/lib/supabase";
+import { getUserId } from "@/lib/auth";
+import { formatDate } from "@/lib/format";
+import { SkeletonCard } from "@/components/SkeletonCard";
+import { EmptyState } from "@/components/EmptyState";
+import { notify } from "@/lib/notifications";
+import type { CheckingAccount } from "@/types/database";
+import { toast } from "sonner";
+
+const CURRENCY_SYMBOLS: Record<string, string> = {
+  USD: "$", EUR: "€", GBP: "£",
+  CHF: "CHF ", AED: "AED ", SAR: "SAR ",
+  JPY: "¥", CAD: "CA$", AUD: "A$",
+};
+
+async function fetchExchangeRates(): Promise<Record<string, number>> {
+  try {
+    const res = await fetch("https://open.er-api.com/v6/latest/USD");
+    const data = await res.json();
+    return data.rates || {};
+  } catch {
+    return { EUR: 0.92, GBP: 0.79, USD: 1 };
+  }
+}
+
+function formatWithCurrency(amount: number, currency: string): string {
+  const symbol = CURRENCY_SYMBOLS[currency] || currency + " ";
+  return `${symbol}${amount.toLocaleString("en-US", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
+export default function Accounts() {
+  const [accounts, setAccounts] = useState<CheckingAccount[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [editModal, setEditModal] = useState<CheckingAccount | null>(null);
+  const [addModal, setAddModal] = useState(false);
+  const [deleteConfirm, setDeleteConfirm] = useState<string | null>(null);
+  const [transferModal, setTransferModal] = useState(false);
+  const [detailModal, setDetailModal] = useState<CheckingAccount | null>(null);
+  const [newBalance, setNewBalance] = useState("");
+  const [balanceNote, setBalanceNote] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [rates, setRates] = useState<Record<string, number>>({
+    USD: 1, EUR: 0.92, GBP: 0.79,
+  });
+  const [newAccount, setNewAccount] = useState({
+    bank_name: "",
+    account_name: "",
+    balance: "",
+    currency: "EUR",
+    account_type: "checking",
+    notes: "",
+  });
+  const [transfer, setTransfer] = useState({
+    from_account_id: "",
+    to_account_id: "",
+    amount: "",
+    note: "",
+  });
+
+  const userId = getUserId();
+
+  const fetchAccounts = useCallback(async () => {
+    if (!userId) { setLoading(false); return; }
+    setLoading(true);
+    const { data, error } = await supabase
+      .from("checking_accounts")
+      .select("*")
+      .eq("user_id", userId)
+      .eq("is_active", true)
+      .order("created_at", { ascending: false });
+    if (error) {
+      toast.error("Failed to load accounts: " + error.message);
+    } else {
+      setAccounts(data || []);
+    }
+    setLoading(false);
+  }, [userId]);
+
+  useEffect(() => {
+    fetchAccounts();
+    fetchExchangeRates().then(setRates);
+  }, [fetchAccounts]);
+
+  // Realtime subscription for instant balance refresh
+  useEffect(() => {
+    if (!userId) return;
+    const channel = supabase
+      .channel("accounts-realtime")
+      .on(
+        "postgres_changes",
+        {
+          event: "UPDATE",
+          schema: "public",
+          table: "checking_accounts",
+          filter: `user_id=eq.${userId}`,
+        },
+        () => { fetchAccounts(); }
+      )
+      .subscribe();
+    return () => { supabase.removeChannel(channel); };
+  }, [userId, fetchAccounts]);
+
+  const totalInUSD = accounts.reduce((sum, acc) => {
+    const rate = rates[acc.currency || "USD"] || 1;
+    return sum + acc.balance / rate;
+  }, 0);
+
+  const handleAddAccount = async () => {
+    if (!userId) { toast.error("No user ID"); return; }
+    if (!newAccount.bank_name || !newAccount.account_name) {
+      toast.error("Please fill in bank name and account name");
+      return;
+    }
+    setSaving(true);
+    const { error } = await supabase.from("checking_accounts").insert({
+      user_id: userId,
+      bank_name: newAccount.bank_name,
+      account_name: newAccount.account_name,
+      balance: parseFloat(newAccount.balance) || 0,
+      currency: newAccount.currency || "EUR",
+      account_type: newAccount.account_type || "checking",
+      notes: newAccount.notes || null,
+    });
+    if (error) {
+      toast.error("Failed to add account: " + error.message);
+    } else {
+      toast.success("Account added successfully");
+      notify.checkingAdded(
+        newAccount.bank_name,
+        newAccount.account_name,
+        parseFloat(newAccount.balance) || 0
+      );
+      setAddModal(false);
+      setNewAccount({
+        bank_name: "", account_name: "", balance: "",
+        currency: "EUR", account_type: "checking", notes: "",
+      });
+      fetchAccounts();
+    }
+    setSaving(false);
+  };
+
+  const handleEditBalance = async () => {
+    if (!editModal || !newBalance) return;
+    setSaving(true);
+    const newBal = parseFloat(newBalance);
+    const { error } = await supabase
+      .from("checking_accounts")
+      .update({ balance: newBal })
+      .eq("id", editModal.id)
+      .eq("user_id", userId);
+    if (error) {
+      toast.error("Failed to update balance: " + error.message);
+    } else {
+      toast.success("Balance updated");
+      notify.checkingUpdated(editModal.account_name, editModal.balance, newBal);
+      fetchAccounts();
+    }
+    setSaving(false);
+    setEditModal(null);
+    setNewBalance("");
+    setBalanceNote("");
+  };
+
+  const handleDelete = async (id: string) => {
+    const account = accounts.find((a) => a.id === id);
+    const { error } = await supabase
+      .from("checking_accounts")
+      .update({ is_active: false })
+      .eq("id", id)
+      .eq("user_id", userId);
+    if (error) {
+      toast.error("Failed to delete account: " + error.message);
+    } else {
+      toast.success("Account deleted");
+      notify.checkingDeleted(
+        account?.account_name || "Account",
+        account?.bank_name || ""
+      );
+      fetchAccounts();
+    }
+    setDeleteConfirm(null);
+  };
+
+  const handleTransfer = async () => {
+    if (!userId) return;
+    if (!transfer.from_account_id || !transfer.to_account_id) {
+      toast.error("Please select both accounts");
+      return;
+    }
+    if (transfer.from_account_id === transfer.to_account_id) {
+      toast.error("Cannot transfer to the same account");
+      return;
+    }
+    const amount = parseFloat(transfer.amount);
+    if (!amount || amount <= 0) {
+      toast.error("Please enter a valid amount");
+      return;
+    }
+
+    const fromAccount = accounts.find((a) => a.id === transfer.from_account_id);
+    const toAccount = accounts.find((a) => a.id === transfer.to_account_id);
+    if (!fromAccount || !toAccount) return;
+
+    if (fromAccount.balance < amount) {
+      toast.error(`Insufficient balance. Available: ${formatWithCurrency(fromAccount.balance, fromAccount.currency || "USD")}`);
+      return;
+    }
+
+    setSaving(true);
+
+    // Calculate conversion if different currencies
+    let convertedAmount = amount;
+    let exchangeRate = 1;
+    if (fromAccount.currency !== toAccount.currency) {
+      const fromRate = rates[fromAccount.currency || "USD"] || 1;
+      const toRate = rates[toAccount.currency || "USD"] || 1;
+      exchangeRate = toRate / fromRate;
+      convertedAmount = parseFloat((amount * exchangeRate).toFixed(2));
+    }
+
+    const newFromBalance = parseFloat((fromAccount.balance - amount).toFixed(2));
+    const newToBalance = parseFloat((toAccount.balance + convertedAmount).toFixed(2));
+
+    // Update source account balance
+    const { error: fromError } = await supabase
+      .from("checking_accounts")
+      .update({ balance: newFromBalance })
+      .eq("id", fromAccount.id)
+      .eq("user_id", userId);
+
+    if (fromError) {
+      toast.error("Transfer failed on source: " + fromError.message);
+      setSaving(false);
+      return;
+    }
+
+    // Update destination account balance
+    const { error: toError } = await supabase
+      .from("checking_accounts")
+      .update({ balance: newToBalance })
+      .eq("id", toAccount.id)
+      .eq("user_id", userId);
+
+    if (toError) {
+      toast.error("Transfer failed on destination: " + toError.message);
+      setSaving(false);
+      return;
+    }
+
+    // Record the transfer
+    const { error: transferError } = await supabase.from("account_transfers").insert({
+      user_id: userId,
+      from_account_id: fromAccount.id,
+      to_account_id: toAccount.id,
+      amount,
+      from_currency: fromAccount.currency || "USD",
+      to_currency: toAccount.currency || "USD",
+      exchange_rate: exchangeRate,
+      converted_amount: convertedAmount,
+      note: transfer.note || null,
+      transferred_at: new Date().toISOString(),
+    });
+
+    if (transferError) {
+      console.error("Transfer record error:", transferError);
+    }
+
+    toast.success(
+      `Transferred ${formatWithCurrency(amount, fromAccount.currency || "USD")} from ${fromAccount.account_name} to ${toAccount.account_name}`
+    );
+
+    await notify.checkingUpdated(
+      `Transfer: ${fromAccount.account_name} → ${toAccount.account_name}`,
+      fromAccount.balance,
+      newFromBalance
+    );
+
+    setTransferModal(false);
+    setTransfer({ from_account_id: "", to_account_id: "", amount: "", note: "" });
+    await fetchAccounts();
+    setSaving(false);
+  };
+
+  // Preview converted amount
+  const fromAcc = accounts.find((a) => a.id === transfer.from_account_id);
+  const toAcc = accounts.find((a) => a.id === transfer.to_account_id);
+  const transferAmount = parseFloat(transfer.amount) || 0;
+  let convertedPreview = transferAmount;
+  if (fromAcc && toAcc && fromAcc.currency !== toAcc.currency && transferAmount > 0) {
+    const fromRate = rates[fromAcc.currency || "USD"] || 1;
+    const toRate = rates[toAcc.currency || "USD"] || 1;
+    convertedPreview = parseFloat((transferAmount * (toRate / fromRate)).toFixed(2));
+  }
+
+  return (
+    <div className="space-y-6">
+      {/* Header */}
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-xl font-semibold tracking-tight text-foreground">
+            Checking Accounts
+          </h1>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Total across all accounts:{" "}
+            <span className="text-lg font-semibold text-primary">
+              ${totalInUSD.toLocaleString("en-US", {
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2,
+              })} USD
+            </span>
+          </p>
+        </div>
+        <div className="flex gap-2">
+          <button
+            onClick={() => setTransferModal(true)}
+            disabled={accounts.length < 2}
+            className="flex items-center gap-2 rounded-lg bg-muted px-4 py-2 text-sm font-medium text-foreground transition-all hover:bg-accent disabled:opacity-40"
+          >
+            <ArrowLeftRight className="h-4 w-4" />
+            Transfer
+          </button>
+          <button
+            onClick={() => setAddModal(true)}
+            className="flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-all hover:brightness-110 active:scale-[0.98]"
+          >
+            <Plus className="h-4 w-4" />
+            Add Account
+          </button>
+        </div>
+      </div>
+
+      {/* Cards Grid */}
+      {loading ? (
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+          {[1, 2, 3].map((i) => (
+            <div key={i} className="h-48 animate-pulse rounded-lg bg-muted" />
+          ))}
+        </div>
+      ) : accounts.length === 0 ? (
+        <EmptyState
+          icon={Wallet}
+          title="No checking accounts yet"
+          description="Add your first one to start tracking"
+          action={
+            <button
+              onClick={() => setAddModal(true)}
+              className="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground"
+            >
+              Add Account
+            </button>
+          }
+        />
+      ) : (
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+          {accounts.map((acc) => (
+            <div
+              key={acc.id}
+              className="rounded-lg bg-card p-5 shadow-stroke transition-shadow hover:shadow-elevation"
+            >
+              {/* Clickable header to open detail */}
+              <button
+                onClick={() => setDetailModal(acc)}
+                className="flex w-full items-start justify-between text-left"
+              >
+                <div>
+                  <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
+                    {acc.bank_name}
+                  </p>
+                  <p className="mt-0.5 text-sm text-foreground">{acc.account_name}</p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+                    {acc.currency || "USD"}
+                  </span>
+                  <span className="rounded-full bg-indigo-500/10 px-2 py-0.5 text-[11px] font-medium text-indigo-400">
+                    {acc.account_type || "checking"}
+                  </span>
+                  <ChevronRight className="h-3.5 w-3.5 text-muted-foreground" />
+                </div>
+              </button>
+
+              <p className="mt-4 text-2xl font-semibold tracking-tight text-foreground">
+                {formatWithCurrency(acc.balance, acc.currency || "USD")}
+              </p>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                ≈ ${(acc.balance / (rates[acc.currency || "USD"] || 1)).toLocaleString(
+                  "en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }
+                )} USD
+              </p>
+
+              <div className="mt-3 flex items-end gap-[2px] h-6">
+                {[40, 42, 41, 44, 43, 45, 44, 46, 45, 47].map((v, i) => (
+                  <div
+                    key={i}
+                    className="flex-1 rounded-sm bg-indigo-500/20"
+                    style={{ height: `${(v / 47) * 100}%` }}
+                  />
+                ))}
+              </div>
+
+              <div className="mt-4 flex gap-2">
+                <button
+                  onClick={() => {
+                    setEditModal(acc);
+                    setNewBalance(acc.balance.toString());
+                  }}
+                  className="flex flex-1 items-center justify-center gap-1.5 rounded-md bg-muted py-2 text-xs font-medium text-foreground transition-colors hover:bg-accent"
+                >
+                  <Pencil className="h-3 w-3" /> Edit Balance
+                </button>
+                <button
+                  onClick={() => setDeleteConfirm(acc.id)}
+                  className="flex items-center justify-center rounded-md bg-muted px-3 py-2 text-xs text-destructive transition-colors hover:bg-destructive/10"
+                >
+                  <Trash2 className="h-3 w-3" />
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Account Detail Modal */}
+      {detailModal && (
+        <Modal onClose={() => setDetailModal(null)} title="Account Details">
+          <div className="space-y-4">
+            {/* Bank info */}
+            <div className="rounded-lg border border-border bg-muted/40 p-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <p className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+                    Bank
+                  </p>
+                  <p className="mt-0.5 text-lg font-semibold text-foreground">
+                    {detailModal.bank_name}
+                  </p>
+                </div>
+                <span className="rounded-full bg-indigo-500/10 px-3 py-1 text-xs font-medium text-indigo-400">
+                  {detailModal.account_type || "checking"}
+                </span>
+              </div>
+            </div>
+
+            {/* Account details grid */}
+            <div className="grid grid-cols-2 gap-3">
+              {[
+                { label: "Account Name", value: detailModal.account_name },
+                { label: "Currency", value: detailModal.currency || "USD" },
+                {
+                  label: "Current Balance",
+                  value: formatWithCurrency(detailModal.balance, detailModal.currency || "USD"),
+                  highlight: true,
+                },
+                {
+                  label: "In USD",
+                  value: `$${(detailModal.balance / (rates[detailModal.currency || "USD"] || 1)).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+                },
+                {
+                  label: "Created",
+                  value: formatDate(detailModal.created_at),
+                },
+                {
+                  label: "Account Type",
+                  value: detailModal.account_type || "checking",
+                },
+              ].map((item) => (
+                <div
+                  key={item.label}
+                  className={`rounded-lg border border-border px-3 py-2.5 ${
+                    item.highlight ? "bg-primary/5 border-primary/30" : "bg-muted/40"
+                  }`}
+                >
+                  <p className="text-[11px] text-muted-foreground">{item.label}</p>
+                  <p className={`mt-0.5 text-sm font-semibold ${item.highlight ? "text-primary" : "text-foreground"}`}>
+                    {item.value}
+                  </p>
+                </div>
+              ))}
+            </div>
+
+            {/* Notes */}
+            {detailModal.notes && (
+              <div className="rounded-lg border border-border bg-muted/40 px-3 py-2.5">
+                <p className="text-[11px] text-muted-foreground">Notes</p>
+                <p className="mt-0.5 text-sm text-foreground">{detailModal.notes}</p>
+              </div>
+            )}
+
+            {/* Actions */}
+            <div className="flex gap-2 pt-1">
+              <button
+                onClick={() => {
+                  setDetailModal(null);
+                  setEditModal(detailModal);
+                  setNewBalance(detailModal.balance.toString());
+                }}
+                className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-muted py-2.5 text-xs font-medium text-foreground transition-colors hover:bg-accent"
+              >
+                <Pencil className="h-3.5 w-3.5" /> Edit Balance
+              </button>
+              <button
+                onClick={() => {
+                  setDetailModal(null);
+                  setTransfer((p) => ({ ...p, from_account_id: detailModal.id }));
+                  setTransferModal(true);
+                }}
+                className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-muted py-2.5 text-xs font-medium text-foreground transition-colors hover:bg-accent"
+              >
+                <ArrowLeftRight className="h-3.5 w-3.5" /> Transfer
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {/* Transfer Modal */}
+      {transferModal && (
+        <Modal onClose={() => setTransferModal(false)} title="Transfer Money">
+          <div className="space-y-4">
+            <div>
+              <label className="mb-1.5 block text-xs font-medium text-muted-foreground">
+                From Account
+              </label>
+              <div className="relative">
+                <select
+                  value={transfer.from_account_id}
+                  onChange={(e) => setTransfer((p) => ({ ...p, from_account_id: e.target.value }))}
+                  className="w-full appearance-none rounded-lg border border-border bg-muted px-3 py-2.5 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
+                >
+                  <option value="">Select source account</option>
+                  {accounts.map((acc) => (
+                    <option key={acc.id} value={acc.id}>
+                      {acc.bank_name} — {acc.account_name} ({formatWithCurrency(acc.balance, acc.currency || "USD")})
+                    </option>
+                  ))}
+                </select>
+                <div className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground">
+                  <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
+                    <path d="M2 4l4 4 4-4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
+                  </svg>
+                </div>
+              </div>
+              {fromAcc && (
+                <p className="mt-1 text-[11px] text-muted-foreground">
+                  Available: {formatWithCurrency(fromAcc.balance, fromAcc.currency || "USD")}
+                </p>
+              )}
+            </div>
+
+            <div>
+              <label className="mb-1.5 block text-xs font-medium text-muted-foreground">
+                To Account
+              </label>
+              <div className="relative">
+                <select
+                  value={transfer.to_account_id}
+                  onChange={(e) => setTransfer((p) => ({ ...p, to_account_id: e.target.value }))}
+                  className="w-full appearance-none rounded-lg border border-border bg-muted px-3 py-2.5 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
+                >
+                  <option value="">Select destination account</option>
+                  {accounts
+                    .filter((a) => a.id !== transfer.from_account_id)
+                    .map((acc) => (
+                      <option key={acc.id} value={acc.id}>
+                        {acc.bank_name} — {acc.account_name} ({formatWithCurrency(acc.balance, acc.currency || "USD")})
+                      </option>
+                    ))}
+                </select>
+                <div className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground">
+                  <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
+                    <path d="M2 4l4 4 4-4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
+                  </svg>
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <label className="mb-1.5 block text-xs font-medium text-muted-foreground">
+                Amount {fromAcc ? `(${fromAcc.currency || "USD"})` : ""}
+              </label>
+              <input
+                type="number"
+                step="0.01"
+                value={transfer.amount}
+                onChange={(e) => setTransfer((p) => ({ ...p, amount: e.target.value }))}
+                placeholder="e.g. 500.00"
+                className="w-full rounded-lg border border-border bg-muted px-3 py-2.5 text-sm text-foreground placeholder:text-muted-foreground/50 focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
+              />
+            </div>
+
+            {/* Currency conversion preview */}
+            {fromAcc && toAcc && fromAcc.currency !== toAcc.currency && transferAmount > 0 && (
+              <div className="rounded-lg border border-primary/30 bg-primary/5 px-3 py-2.5">
+                <p className="text-[11px] text-muted-foreground">Currency conversion</p>
+                <p className="text-sm font-semibold text-foreground">
+                  {formatWithCurrency(transferAmount, fromAcc.currency || "USD")}
+                  {" → "}
+                  {formatWithCurrency(convertedPreview, toAcc.currency || "USD")}
+                </p>
+                <p className="text-[11px] text-muted-foreground">
+                  Rate: 1 {fromAcc.currency} ≈ {(
+                    (rates[toAcc.currency || "USD"] || 1) /
+                    (rates[fromAcc.currency || "USD"] || 1)
+                  ).toFixed(4)} {toAcc.currency}
+                </p>
+              </div>
+            )}
+
+            {/* Same currency preview */}
+            {fromAcc && toAcc && fromAcc.currency === toAcc.currency && transferAmount > 0 && (
+              <div className="rounded-lg border border-border bg-muted/40 px-3 py-2.5">
+                <p className="text-[11px] text-muted-foreground">After transfer</p>
+                <div className="mt-1 flex justify-between text-xs">
+                  <div>
+                    <p className="text-muted-foreground">{fromAcc.account_name}</p>
+                    <p className="font-semibold text-destructive">
+                      {formatWithCurrency(fromAcc.balance - transferAmount, fromAcc.currency || "USD")}
+                    </p>
+                  </div>
+                  <div className="text-right">
+                    <p className="text-muted-foreground">{toAcc.account_name}</p>
+                    <p className="font-semibold text-primary">
+                      {formatWithCurrency(toAcc.balance + transferAmount, toAcc.currency || "USD")}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Insufficient balance warning */}
+            {fromAcc && transferAmount > fromAcc.balance && (
+              <div className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2.5">
+                <p className="text-xs text-destructive">
+                  Insufficient balance. Available: {formatWithCurrency(fromAcc.balance, fromAcc.currency || "USD")}
+                </p>
+              </div>
+            )}
+
+            <div>
+              <label className="mb-1.5 block text-xs font-medium text-muted-foreground">
+                Note (optional)
+              </label>
+              <input
+                value={transfer.note}
+                onChange={(e) => setTransfer((p) => ({ ...p, note: e.target.value }))}
+                placeholder="e.g. Rent payment"
+                className="w-full rounded-lg border border-border bg-muted px-3 py-2.5 text-sm text-foreground placeholder:text-muted-foreground/50 focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
+              />
+            </div>
+
+            <button
+              onClick={handleTransfer}
+              disabled={
+                saving ||
+                !transfer.from_account_id ||
+                !transfer.to_account_id ||
+                !transfer.amount ||
+                (fromAcc ? transferAmount > fromAcc.balance : false)
+              }
+              className="w-full rounded-lg bg-primary py-2.5 text-sm font-medium text-primary-foreground transition-all hover:brightness-110 active:scale-[0.98] disabled:opacity-50"
+            >
+              {saving ? "Transferring…" : "Confirm Transfer"}
+            </button>
+          </div>
+        </Modal>
+      )}
+
+      {/* Edit Balance Modal */}
+      {editModal && (
+        <Modal onClose={() => setEditModal(null)} title="Edit Balance">
+          <div className="space-y-4">
+            <div className="rounded-lg border border-border bg-muted/50 px-3 py-2.5">
+              <p className="text-[11px] text-muted-foreground">Current balance</p>
+              <p className="text-sm font-semibold text-foreground">
+                {formatWithCurrency(editModal.balance, editModal.currency || "USD")}
+              </p>
+            </div>
+            <div>
+              <label className="mb-1.5 block text-xs font-medium text-muted-foreground">New Balance</label>
+              <input
+                type="number"
+                step="0.01"
+                value={newBalance}
+                onChange={(e) => setNewBalance(e.target.value)}
+                placeholder="Enter new balance"
+                className="w-full rounded-lg border border-border bg-muted px-3 py-2.5 text-sm text-foreground placeholder:text-muted-foreground/50 focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
+              />
+            </div>
+            <div>
+              <label className="mb-1.5 block text-xs font-medium text-muted-foreground">Note (optional)</label>
+              <input
+                value={balanceNote}
+                onChange={(e) => setBalanceNote(e.target.value)}
+                placeholder="e.g. Monthly deposit"
+                className="w-full rounded-lg border border-border bg-muted px-3 py-2.5 text-sm text-foreground placeholder:text-muted-foreground/50 focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
+              />
+            </div>
+            <button
+              onClick={handleEditBalance}
+              disabled={saving}
+              className="w-full rounded-lg bg-primary py-2.5 text-sm font-medium text-primary-foreground transition-all hover:brightness-110 active:scale-[0.98] disabled:opacity-50"
+            >
+              {saving ? "Updating…" : "Update Balance"}
+            </button>
+          </div>
+        </Modal>
+      )}
+
+      {/* Add Account Modal */}
+      {addModal && (
+        <Modal onClose={() => setAddModal(false)} title="Add Checking Account">
+          <div className="space-y-4">
+            {[
+              { label: "Bank Name", key: "bank_name" as const, type: "text", placeholder: "e.g. Deutsche Bank" },
+              { label: "Account Name", key: "account_name" as const, type: "text", placeholder: "e.g. Main Account" },
+              { label: "Current Balance", key: "balance" as const, type: "number", placeholder: "e.g. 5000.00" },
+            ].map((field) => (
+              <div key={field.key}>
+                <label className="mb-1.5 block text-xs font-medium text-muted-foreground">{field.label}</label>
+                <input
+                  type={field.type}
+                  value={newAccount[field.key]}
+                  placeholder={field.placeholder}
+                  onChange={(e) => setNewAccount((p) => ({ ...p, [field.key]: e.target.value }))}
+                  className="w-full rounded-lg border border-border bg-muted px-3 py-2.5 text-sm text-foreground placeholder:text-muted-foreground/50 focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
+                />
+              </div>
+            ))}
+            <div>
+              <label className="mb-1.5 block text-xs font-medium text-muted-foreground">Account Type</label>
+              <div className="relative">
+                <select
+                  value={newAccount.account_type}
+                  onChange={(e) => setNewAccount((p) => ({ ...p, account_type: e.target.value }))}
+                  className="w-full appearance-none rounded-lg border border-border bg-muted px-3 py-2.5 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
+                >
+                  <option value="checking">Checking</option>
+                  <option value="current">Current</option>
+                  <option value="business">Business</option>
+                  <option value="joint">Joint</option>
+                </select>
+                <div className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground">
+                  <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
+                    <path d="M2 4l4 4 4-4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
+                  </svg>
+                </div>
+              </div>
+            </div>
+            <div>
+              <label className="mb-1.5 block text-xs font-medium text-muted-foreground">Currency</label>
+              <div className="relative">
+                <select
+                  value={newAccount.currency}
+                  onChange={(e) => setNewAccount((p) => ({ ...p, currency: e.target.value }))}
+                  className="w-full appearance-none rounded-lg border border-border bg-muted px-3 py-2.5 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
+                >
+                  <option value="EUR">EUR — Euro</option>
+                  <option value="USD">USD — US Dollar</option>
+                  <option value="GBP">GBP — British Pound</option>
+                  <option value="CHF">CHF — Swiss Franc</option>
+                  <option value="AED">AED — UAE Dirham</option>
+                  <option value="SAR">SAR — Saudi Riyal</option>
+                  <option value="JPY">JPY — Japanese Yen</option>
+                  <option value="CAD">CAD — Canadian Dollar</option>
+                  <option value="AUD">AUD — Australian Dollar</option>
+                </select>
+                <div className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground">
+                  <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
+                    <path d="M2 4l4 4 4-4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
+                  </svg>
+                </div>
+              </div>
+            </div>
+            <div>
+              <label className="mb-1.5 block text-xs font-medium text-muted-foreground">Notes (optional)</label>
+              <input
+                value={newAccount.notes}
+                onChange={(e) => setNewAccount((p) => ({ ...p, notes: e.target.value }))}
+                placeholder="Optional notes"
+                className="w-full rounded-lg border border-border bg-muted px-3 py-2.5 text-sm text-foreground placeholder:text-muted-foreground/50 focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
+              />
+            </div>
+            <button
+              onClick={handleAddAccount}
+              disabled={saving}
+              className="w-full rounded-lg bg-primary py-2.5 text-sm font-medium text-primary-foreground transition-all hover:brightness-110 active:scale-[0.98] disabled:opacity-50"
+            >
+              {saving ? "Adding…" : "Add Account"}
+            </button>
+          </div>
+        </Modal>
+      )}
+
+      {/* Delete Confirm */}
+      {deleteConfirm && (
+        <Modal onClose={() => setDeleteConfirm(null)} title="Delete Account">
+          <p className="text-sm text-muted-foreground">
+            Are you sure? This action cannot be undone.
+          </p>
+          <div className="mt-4 flex gap-2">
+            <button
+              onClick={() => setDeleteConfirm(null)}
+              className="flex-1 rounded-lg bg-muted py-2.5 text-sm font-medium text-foreground hover:bg-accent"
+            >
+              Cancel
+            </button>
+            <button
+              onClick={() => handleDelete(deleteConfirm)}
+              className="flex-1 rounded-lg bg-destructive py-2.5 text-sm font-medium text-destructive-foreground transition-all hover:brightness-110"
+            >
+              Delete
+            </button>
+          </div>
+        </Modal>
+      )}
+    </div>
+  );
+}
+
+function Modal({
+  children,
+  onClose,
+  title,
+}: {
+  children: React.ReactNode;
+  onClose: () => void;
+  title: string;
+}) {
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 backdrop-blur-sm"
+      onClick={onClose}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-md rounded-xl bg-card p-6 shadow-elevation animate-in fade-in zoom-in-95 max-h-[90vh] overflow-y-auto"
+      >
+        <div className="mb-5 flex items-center justify-between">
+          <h2 className="text-base font-semibold text-foreground">{title}</h2>
+          <button
+            onClick={onClose}
+            className="flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+}

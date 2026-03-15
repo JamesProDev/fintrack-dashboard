@@ -1,10 +1,11 @@
 import { useState, useEffect, useCallback } from "react";
-import { Plus, TrendingUp, Search, Pencil, Trash2 } from "lucide-react";
+import { Plus, TrendingUp, Search, Pencil, Trash2, X } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { getUserId, authFetch } from "@/lib/auth";
 import { formatCurrency, formatPercent } from "@/lib/format";
 import { SkeletonCard } from "@/components/SkeletonCard";
 import { EmptyState } from "@/components/EmptyState";
+import { notify } from "@/lib/notifications";
 import type { StockHolding } from "@/types/database";
 import { toast } from "sonner";
 
@@ -18,7 +19,13 @@ export default function Stocks() {
   const [editModal, setEditModal] = useState<StockHolding | null>(null);
   const [deleteConfirm, setDeleteConfirm] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const [form, setForm] = useState({ ticker: "", company_name: "", shares: "", avg_buy_price: "", currency: "USD" });
+  const [form, setForm] = useState({
+    ticker: "",
+    company_name: "",
+    shares: "",
+    avg_buy_price: "",
+    currency: "USD",
+  });
 
   const userId = getUserId();
 
@@ -30,27 +37,28 @@ export default function Stocks() {
       .select("*")
       .eq("user_id", userId)
       .eq("is_active", true)
-      .order("created_at", { ascending: false });
+      .order("added_at", { ascending: false });
     if (error) {
-      toast.error("Failed to load stocks");
+      toast.error("Failed to load stocks: " + error.message);
       setLoading(false);
       return;
     }
     const holdings = data || [];
 
-    // Fetch current prices
     if (holdings.length > 0) {
       try {
-        const tickers = holdings.map((h) => h.ticker).join(",");
-        const res = await authFetch(`${API_URL}/api/stocks/prices?tickers=${tickers}`);
+        const res = await authFetch(`${API_URL}/api/stocks/prices`);
         if (res.ok) {
-          const prices: Record<string, number> = await res.json();
-          holdings.forEach((h) => {
-            if (prices[h.ticker] !== undefined) h.current_price = prices[h.ticker];
+          const prices = await res.json();
+          prices.forEach((p: any) => {
+            const holding = holdings.find((h) => h.ticker === p.ticker);
+            if (holding && p.current_price) {
+              holding.current_price = p.current_price;
+            }
           });
         }
       } catch {
-        // prices unavailable, use avg_buy_price as fallback
+        // prices unavailable, fall back to avg_buy_price
       }
     }
 
@@ -66,15 +74,23 @@ export default function Stocks() {
     (s) =>
       !search ||
       s.ticker.toLowerCase().includes(search.toLowerCase()) ||
-      s.company_name.toLowerCase().includes(search.toLowerCase())
+      (s.company_name || "").toLowerCase().includes(search.toLowerCase())
   );
 
-  const totalValue = stocks.reduce((sum, s) => sum + (s.current_price || s.avg_buy_price) * s.shares, 0);
+  const totalValue = stocks.reduce(
+    (sum, s) => sum + (s.current_price || s.avg_buy_price) * s.shares,
+    0
+  );
   const totalCost = stocks.reduce((sum, s) => sum + s.avg_buy_price * s.shares, 0);
   const totalPL = totalValue - totalCost;
+  const totalPLPct = totalCost > 0 ? (totalPL / totalCost) * 100 : 0;
 
   const handleAdd = async () => {
     if (!userId) return;
+    if (!form.ticker) {
+      toast.error("Please enter a ticker symbol");
+      return;
+    }
     setSaving(true);
     const { error } = await supabase.from("stock_holdings").insert({
       user_id: userId,
@@ -86,28 +102,15 @@ export default function Stocks() {
       is_active: true,
     });
     if (error) {
-      toast.error("Failed to add stock");
+      toast.error("Failed to add stock: " + error.message);
     } else {
       toast.success("Stock added");
+      notify.stockAdded(form.ticker.toUpperCase(), parseFloat(form.shares) || 0);
       fetchStocks();
+      setAddModal(false);
+      setForm({ ticker: "", company_name: "", shares: "", avg_buy_price: "", currency: "USD" });
     }
     setSaving(false);
-    setAddModal(false);
-    setForm({ ticker: "", company_name: "", shares: "", avg_buy_price: "", currency: "USD" });
-  };
-
-  const handleDelete = async (id: string) => {
-    const { error } = await supabase
-      .from("stock_holdings")
-      .update({ is_active: false })
-      .eq("id", id);
-    if (error) {
-      toast.error("Failed to delete stock");
-    } else {
-      toast.success("Stock removed");
-      fetchStocks();
-    }
-    setDeleteConfirm(null);
   };
 
   const handleEdit = async () => {
@@ -124,20 +127,51 @@ export default function Stocks() {
       })
       .eq("id", editModal.id);
     if (error) {
-      toast.error("Failed to update stock");
+      toast.error("Failed to update stock: " + error.message);
     } else {
       toast.success("Stock updated");
+      notify.stockUpdated(form.ticker.toUpperCase() || editModal.ticker);
       fetchStocks();
+      setEditModal(null);
+      setForm({ ticker: "", company_name: "", shares: "", avg_buy_price: "", currency: "USD" });
     }
     setSaving(false);
-    setEditModal(null);
-    setForm({ ticker: "", company_name: "", shares: "", avg_buy_price: "", currency: "USD" });
+  };
+
+  const handleDelete = async (id: string) => {
+    const stock = stocks.find((s) => s.id === id);
+    const { error } = await supabase
+      .from("stock_holdings")
+      .update({ is_active: false })
+      .eq("id", id);
+    if (error) {
+      toast.error("Failed to remove stock: " + error.message);
+    } else {
+      toast.success("Stock removed");
+      notify.stockDeleted(stock?.ticker || "Stock");
+      fetchStocks();
+    }
+    setDeleteConfirm(null);
   };
 
   return (
     <div className="space-y-6">
+      {/* Header */}
       <div className="flex items-center justify-between">
-        <h1 className="text-xl font-semibold tracking-tight text-foreground">Stock Portfolio</h1>
+        <div>
+          <h1 className="text-xl font-semibold tracking-tight text-foreground">
+            Stock Portfolio
+          </h1>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Total value:{" "}
+            <span className="text-lg font-semibold text-primary">
+              {formatCurrency(totalValue)}
+            </span>
+            <span className={`ml-2 text-xs font-medium ${totalPL >= 0 ? "text-primary" : "text-destructive"}`}>
+              {totalPL >= 0 ? "+" : ""}{formatCurrency(totalPL)} ({formatPercent(totalPLPct)})
+            </span>
+          </p>
+        </div>
         <button
           onClick={() => setAddModal(true)}
           className="flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-all hover:brightness-110 active:scale-[0.98]"
@@ -157,7 +191,10 @@ export default function Stocks() {
           title="No stock holdings yet"
           description="Add your first stock to start tracking"
           action={
-            <button onClick={() => setAddModal(true)} className="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground">
+            <button
+              onClick={() => setAddModal(true)}
+              className="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground"
+            >
               Add Stock
             </button>
           }
@@ -173,7 +210,10 @@ export default function Stocks() {
             const isPositive = pl >= 0;
 
             return (
-              <div key={s.id} className="rounded-lg bg-card p-5 shadow-stroke transition-shadow hover:shadow-elevation">
+              <div
+                key={s.id}
+                className="rounded-lg bg-card p-5 shadow-stroke transition-shadow hover:shadow-elevation"
+              >
                 <div className="flex items-start justify-between">
                   <div>
                     <p className="text-lg font-bold tracking-tight text-foreground">{s.ticker}</p>
@@ -184,29 +224,68 @@ export default function Stocks() {
                   </span>
                 </div>
                 <div className="mt-3 grid grid-cols-2 gap-3 text-xs">
-                  <div><p className="text-muted-foreground">Shares</p><p className="font-medium text-foreground">{s.shares}</p></div>
-                  <div><p className="text-muted-foreground">Avg Buy</p><p className="font-medium text-foreground">{formatCurrency(s.avg_buy_price)}</p></div>
-                  <div><p className="text-muted-foreground">Current</p><p className="font-medium text-foreground">{formatCurrency(price)}</p></div>
-                  <div><p className="text-muted-foreground">Value</p><p className="font-medium text-foreground">{formatCurrency(currentVal)}</p></div>
+                  <div>
+                    <p className="text-muted-foreground">Shares</p>
+                    <p className="font-medium text-foreground">{s.shares}</p>
+                  </div>
+                  <div>
+                    <p className="text-muted-foreground">Avg Buy</p>
+                    <p className="font-medium text-foreground">{formatCurrency(s.avg_buy_price)}</p>
+                  </div>
+                  <div>
+                    <p className="text-muted-foreground">Current</p>
+                    <p className="font-medium text-foreground">{formatCurrency(price)}</p>
+                  </div>
+                  <div>
+                    <p className="text-muted-foreground">Value</p>
+                    <p className="font-medium text-foreground">{formatCurrency(currentVal)}</p>
+                  </div>
                 </div>
                 <p className={`mt-3 text-sm font-semibold ${isPositive ? "text-primary" : "text-destructive"}`}>
                   {isPositive ? "+" : ""}{formatCurrency(pl)}
                 </p>
+                <div className="mt-4 flex gap-2">
+                  <button
+                    onClick={() => {
+                      setEditModal(s);
+                      setForm({
+                        ticker: s.ticker,
+                        company_name: s.company_name || "",
+                        shares: s.shares.toString(),
+                        avg_buy_price: s.avg_buy_price.toString(),
+                        currency: s.currency || "USD",
+                      });
+                    }}
+                    className="flex flex-1 items-center justify-center gap-1.5 rounded-md bg-muted py-2 text-xs font-medium text-foreground transition-colors hover:bg-accent"
+                  >
+                    <Pencil className="h-3 w-3" /> Edit
+                  </button>
+                  <button
+                    onClick={() => setDeleteConfirm(s.id)}
+                    className="flex items-center justify-center rounded-md bg-muted px-3 py-2 text-xs text-destructive transition-colors hover:bg-destructive/10"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                  </button>
+                </div>
               </div>
             );
           })}
         </div>
       )}
 
-      {/* Table */}
+      {/* All Holdings Table */}
       {!loading && stocks.length > 0 && (
         <div className="rounded-lg bg-card p-5 shadow-stroke">
           <div className="mb-4 flex items-center justify-between">
             <h3 className="text-sm font-medium text-foreground">All Holdings</h3>
             <div className="relative">
               <Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-              <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search..."
-                className="rounded-md bg-muted py-1.5 pl-9 pr-3 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary" />
+              <input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search..."
+                className="rounded-md bg-muted py-1.5 pl-9 pr-3 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary"
+              />
             </div>
           </div>
           <div className="overflow-x-auto">
@@ -244,14 +323,22 @@ export default function Stocks() {
                           <button
                             onClick={() => {
                               setEditModal(s);
-                              setForm({ ticker: s.ticker, company_name: s.company_name, shares: s.shares.toString(), avg_buy_price: s.avg_buy_price.toString(), currency: s.currency });
+                              setForm({
+                                ticker: s.ticker,
+                                company_name: s.company_name || "",
+                                shares: s.shares.toString(),
+                                avg_buy_price: s.avg_buy_price.toString(),
+                                currency: s.currency || "USD",
+                              });
                             }}
                             className="rounded p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
                           >
                             <Pencil className="h-3 w-3" />
                           </button>
-                          <button onClick={() => setDeleteConfirm(s.id)}
-                            className="rounded p-1.5 text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive">
+                          <button
+                            onClick={() => setDeleteConfirm(s.id)}
+                            className="rounded p-1.5 text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
+                          >
                             <Trash2 className="h-3 w-3" />
                           </button>
                         </div>
@@ -267,7 +354,10 @@ export default function Stocks() {
                   <td className={`py-2.5 pr-4 text-xs font-bold ${totalPL >= 0 ? "text-primary" : "text-destructive"}`}>
                     {totalPL >= 0 ? "+" : ""}{formatCurrency(totalPL)}
                   </td>
-                  <td colSpan={2} />
+                  <td className={`py-2.5 pr-4 text-xs font-bold ${totalPL >= 0 ? "text-primary" : "text-destructive"}`}>
+                    {formatPercent(totalPLPct)}
+                  </td>
+                  <td />
                 </tr>
               </tfoot>
             </table>
@@ -277,32 +367,58 @@ export default function Stocks() {
 
       {/* Add/Edit Modal */}
       {(addModal || editModal) && (
-        <Modal onClose={() => { setAddModal(false); setEditModal(null); }} title={editModal ? "Edit Stock" : "Add Stock"}>
-          <div className="space-y-3">
+        <Modal
+          onClose={() => { setAddModal(false); setEditModal(null); }}
+          title={editModal ? "Edit Stock" : "Add Stock"}
+        >
+          <div className="space-y-4">
             {[
-              { label: "Ticker", key: "ticker" as const, type: "text" },
-              { label: "Company Name", key: "company_name" as const, type: "text" },
-              { label: "Number of Shares", key: "shares" as const, type: "number" },
-              { label: "Average Buy Price", key: "avg_buy_price" as const, type: "number" },
+              { label: "Ticker Symbol", key: "ticker" as const, type: "text", placeholder: "e.g. AAPL" },
+              { label: "Company Name", key: "company_name" as const, type: "text", placeholder: "e.g. Apple Inc." },
+              { label: "Number of Shares", key: "shares" as const, type: "number", placeholder: "e.g. 10" },
+              { label: "Average Buy Price", key: "avg_buy_price" as const, type: "number", placeholder: "e.g. 150.00" },
             ].map((field) => (
               <div key={field.key}>
-                <label className="mb-1 block text-xs text-muted-foreground">{field.label}</label>
-                <input type={field.type} value={form[field.key]}
+                <label className="mb-1.5 block text-xs font-medium text-muted-foreground">
+                  {field.label}
+                </label>
+                <input
+                  type={field.type}
+                  value={form[field.key]}
+                  placeholder={field.placeholder}
                   onChange={(e) => setForm((p) => ({ ...p, [field.key]: e.target.value }))}
-                  className="w-full rounded-lg bg-muted px-3 py-2.5 text-sm text-foreground focus:outline-none focus:ring-1 focus:ring-primary" />
+                  className="w-full rounded-lg border border-border bg-muted px-3 py-2.5 text-sm text-foreground placeholder:text-muted-foreground/50 focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
+                />
               </div>
             ))}
+
             <div>
-              <label className="mb-1 block text-xs text-muted-foreground">Currency</label>
-              <select value={form.currency} onChange={(e) => setForm((p) => ({ ...p, currency: e.target.value }))}
-                className="w-full rounded-lg bg-muted px-3 py-2.5 text-sm text-foreground focus:outline-none focus:ring-1 focus:ring-primary">
-                <option value="USD">USD</option>
-                <option value="EUR">EUR</option>
-                <option value="GBP">GBP</option>
-              </select>
+              <label className="mb-1.5 block text-xs font-medium text-muted-foreground">
+                Currency
+              </label>
+              <div className="relative">
+                <select
+                  value={form.currency}
+                  onChange={(e) => setForm((p) => ({ ...p, currency: e.target.value }))}
+                  className="w-full appearance-none rounded-lg border border-border bg-muted px-3 py-2.5 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
+                >
+                  <option value="USD">USD — US Dollar</option>
+                  <option value="EUR">EUR — Euro</option>
+                  <option value="GBP">GBP — British Pound</option>
+                </select>
+                <div className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground">
+                  <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
+                    <path d="M2 4l4 4 4-4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
+                  </svg>
+                </div>
+              </div>
             </div>
-            <button onClick={editModal ? handleEdit : handleAdd} disabled={saving}
-              className="w-full rounded-lg bg-primary py-2.5 text-sm font-medium text-primary-foreground transition-all hover:brightness-110 active:scale-[0.98] disabled:opacity-50">
+
+            <button
+              onClick={editModal ? handleEdit : handleAdd}
+              disabled={saving}
+              className="w-full rounded-lg bg-primary py-2.5 text-sm font-medium text-primary-foreground transition-all hover:brightness-110 active:scale-[0.98] disabled:opacity-50"
+            >
               {saving ? "Saving…" : editModal ? "Save Changes" : "Add Stock"}
             </button>
           </div>
@@ -312,10 +428,22 @@ export default function Stocks() {
       {/* Delete Confirm */}
       {deleteConfirm && (
         <Modal onClose={() => setDeleteConfirm(null)} title="Remove Stock">
-          <p className="text-sm text-muted-foreground">Are you sure you want to remove this holding?</p>
+          <p className="text-sm text-muted-foreground">
+            Are you sure you want to remove this holding?
+          </p>
           <div className="mt-4 flex gap-2">
-            <button onClick={() => setDeleteConfirm(null)} className="flex-1 rounded-lg bg-muted py-2.5 text-sm font-medium text-foreground">Cancel</button>
-            <button onClick={() => handleDelete(deleteConfirm)} className="flex-1 rounded-lg bg-destructive py-2.5 text-sm font-medium text-destructive-foreground hover:brightness-110">Remove</button>
+            <button
+              onClick={() => setDeleteConfirm(null)}
+              className="flex-1 rounded-lg bg-muted py-2.5 text-sm font-medium text-foreground hover:bg-accent"
+            >
+              Cancel
+            </button>
+            <button
+              onClick={() => handleDelete(deleteConfirm)}
+              className="flex-1 rounded-lg bg-destructive py-2.5 text-sm font-medium text-destructive-foreground hover:brightness-110"
+            >
+              Remove
+            </button>
           </div>
         </Modal>
       )}
@@ -323,11 +451,33 @@ export default function Stocks() {
   );
 }
 
-function Modal({ children, onClose, title }: { children: React.ReactNode; onClose: () => void; title: string }) {
+function Modal({
+  children,
+  onClose,
+  title,
+}: {
+  children: React.ReactNode;
+  onClose: () => void;
+  title: string;
+}) {
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 backdrop-blur-sm" onClick={onClose}>
-      <div onClick={(e) => e.stopPropagation()} className="w-full max-w-md rounded-xl bg-card p-6 shadow-elevation animate-in fade-in zoom-in-95">
-        <h2 className="mb-4 text-base font-semibold text-foreground">{title}</h2>
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 backdrop-blur-sm"
+      onClick={onClose}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-md rounded-xl bg-card p-6 shadow-elevation animate-in fade-in zoom-in-95"
+      >
+        <div className="mb-5 flex items-center justify-between">
+          <h2 className="text-base font-semibold text-foreground">{title}</h2>
+          <button
+            onClick={onClose}
+            className="flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
         {children}
       </div>
     </div>

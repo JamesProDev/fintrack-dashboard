@@ -34,8 +34,11 @@ export async function authFetch(url: string, options: RequestInit = {}) {
     },
   });
   if (res.status === 401) {
-    logout();
-    throw new Error("Session expired");
+    // Only logout if backend auth endpoint rejects — not for missing stock prices
+    if (url.includes("/api/auth")) {
+      logout();
+    }
+    throw new Error("Unauthorized");
   }
   return res;
 }
@@ -48,11 +51,11 @@ export async function login(email: string, password: string) {
   });
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
-    throw new Error(data.message || "Login failed");
+    throw new Error(data.detail || data.message || "Login failed");
   }
   const data = await res.json();
   localStorage.setItem("fintrack_token", data.access_token);
-  localStorage.setItem("fintrack_email", email);
+  localStorage.setItem("fintrack_email", data.email || email);
   if (data.user_id) {
     localStorage.setItem("fintrack_user_id", data.user_id);
   }
@@ -67,7 +70,7 @@ export async function forgotPassword(email: string) {
   });
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
-    throw new Error(data.message || "Request failed");
+    throw new Error(data.detail || data.message || "Request failed");
   }
   return res.json();
 }
@@ -80,7 +83,7 @@ export async function resetPassword(token: string, new_password: string) {
   });
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
-    throw new Error(data.message || "Reset failed");
+    throw new Error(data.detail || data.message || "Reset failed");
   }
   return res.json();
 }

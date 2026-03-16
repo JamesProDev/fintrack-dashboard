@@ -1,18 +1,28 @@
 import { supabase } from "@/lib/supabase";
-import { getUserId } from "@/lib/auth";
 
-type NotificationType = "success" | "info" | "warning" | "alert";
+function getUserId(): string | null {
+  return localStorage.getItem("fintrack_user_id");
+}
 
-export async function createNotification(
+function getWorkspaceId(): string | null {
+  return localStorage.getItem("fintrack_workspace_id");
+}
+
+function getFullName(): string | null {
+  return localStorage.getItem("fintrack_full_name");
+}
+
+async function createNotification(
   title: string,
   message: string,
-  type: NotificationType = "info"
+  type: "success" | "info" | "warning" | "alert"
 ) {
   const userId = getUserId();
-  if (!userId) return;
-
+  const workspaceId = getWorkspaceId();
+  if (!userId || !workspaceId) return;
   await supabase.from("notifications").insert({
     user_id: userId,
+    workspace_id: workspaceId,
     title,
     message,
     type,
@@ -20,113 +30,84 @@ export async function createNotification(
   });
 }
 
+async function logActivity(
+  action: string,
+  entityType: string,
+  entityName: string,
+  details: string
+) {
+  const userId = getUserId();
+  const workspaceId = getWorkspaceId();
+  const userName = getFullName() || "Unknown";
+  if (!userId || !workspaceId) return;
+  await supabase.from("activity_log").insert({
+    workspace_id: workspaceId,
+    user_id: userId,
+    user_name: userName,
+    action,
+    entity_type: entityType,
+    entity_name: entityName,
+    details,
+  });
+}
+
 export const notify = {
-  // Savings notifications
-  accountAdded: (bankName: string, accountName: string, balance: number) =>
-    createNotification(
-      "Account Added",
-      `${accountName} at ${bankName} added with balance $${balance.toLocaleString()}.`,
-      "success"
-    ),
-
-  accountDeleted: (accountName: string, bankName: string) =>
-    createNotification(
-      "Account Removed",
-      `${accountName} at ${bankName} has been removed.`,
-      "warning"
-    ),
-
-  balanceUpdated: (accountName: string, oldBalance: number, newBalance: number) => {
-    const change = newBalance - oldBalance;
-    const direction = change >= 0 ? "increased" : "decreased";
-    return createNotification(
-      "Balance Updated",
-      `${accountName} balance ${direction} by $${Math.abs(change).toLocaleString()} to $${newBalance.toLocaleString()}.`,
-      change >= 0 ? "success" : "alert"
-    );
+  checkingAdded: async (bankName: string, accountName: string, balance: number) => {
+    await createNotification("Account Added", `${accountName} at ${bankName} added with balance ${balance.toLocaleString()}.`, "success");
+    await logActivity("added", "checking_account", accountName, `Added checking account ${accountName} at ${bankName}`);
   },
-
-  // Stock notifications
-  stockAdded: (ticker: string, shares: number) =>
-    createNotification(
-      "Stock Added",
-      `${shares} shares of ${ticker} added to your portfolio.`,
-      "success"
-    ),
-
-  stockDeleted: (ticker: string) =>
-    createNotification(
-      "Stock Removed",
-      `${ticker} has been removed from your portfolio.`,
-      "warning"
-    ),
-
-  stockUpdated: (ticker: string) =>
-    createNotification(
-      "Stock Updated",
-      `Your ${ticker} holding has been updated.`,
-      "info"
-    ),
-
-  // Crypto notifications
-  cryptoAdded: (symbol: string, amount: number, coinName: string) =>
-    createNotification(
-      "Crypto Added",
-      `${amount} ${symbol} (${coinName}) added to your crypto portfolio.`,
-      "success"
-    ),
-
-  cryptoDeleted: (symbol: string, coinName: string) =>
-    createNotification(
-      "Crypto Removed",
-      `${symbol} (${coinName}) has been removed from your portfolio.`,
-      "warning"
-    ),
-
-  cryptoUpdated: (symbol: string, amount: number) =>
-    createNotification(
-      "Crypto Updated",
-      `Your ${symbol} holding has been updated to ${amount} coins.`,
-      "info"
-    ),
-
-  // Checking account notifications
-  checkingAdded: (bankName: string, accountName: string, balance: number) =>
-    createNotification(
-      "Checking Account Added",
-      `${accountName} at ${bankName} added with balance $${balance.toLocaleString()}.`,
-      "success"
-    ),
-
-  checkingDeleted: (accountName: string, bankName: string) =>
-    createNotification(
-      "Checking Account Removed",
-      `${accountName} at ${bankName} has been removed.`,
-      "warning"
-    ),
-
-  checkingUpdated: (accountName: string, oldBalance: number, newBalance: number) => {
-    const change = newBalance - oldBalance;
-    const direction = change >= 0 ? "increased" : "decreased";
-    return createNotification(
-      "Checking Balance Updated",
-      `${accountName} balance ${direction} by $${Math.abs(change).toLocaleString()} to $${newBalance.toLocaleString()}.`,
-      change >= 0 ? "success" : "alert"
-    );
+  checkingDeleted: async (accountName: string, bankName: string) => {
+    await createNotification("Account Deleted", `${accountName} at ${bankName} has been removed.`, "alert");
+    await logActivity("deleted", "checking_account", accountName, `Deleted checking account ${accountName} at ${bankName}`);
   },
-
-  // Market notifications
-  addedToFavorites: (ticker: string) =>
-    createNotification(
-      "Added to Favorites",
-      `${ticker} has been added to your market favorites.`,
-      "info"
-    ),
-
-  removedFromFavorites: (ticker: string) =>
-    createNotification(
-      "Removed from Favorites",
-      `${ticker} has been removed from your market favorites.`,
-      "info"
-    ),
+  checkingUpdated: async (accountName: string, oldBalance: number, newBalance: number) => {
+    const diff = newBalance - oldBalance;
+    await createNotification("Balance Updated", `${accountName} balance changed by ${diff >= 0 ? "+" : ""}${diff.toLocaleString()}.`, "info");
+    await logActivity("updated", "checking_account", accountName, `Updated balance of ${accountName} from ${oldBalance} to ${newBalance}`);
+  },
+  accountAdded: async (bankName: string, accountName: string, balance: number) => {
+    await createNotification("Savings Account Added", `${accountName} at ${bankName} added with balance ${balance.toLocaleString()}.`, "success");
+    await logActivity("added", "savings_account", accountName, `Added savings account ${accountName} at ${bankName}`);
+  },
+  accountDeleted: async (accountName: string, bankName: string) => {
+    await createNotification("Savings Account Deleted", `${accountName} at ${bankName} has been removed.`, "alert");
+    await logActivity("deleted", "savings_account", accountName, `Deleted savings account ${accountName} at ${bankName}`);
+  },
+  balanceUpdated: async (accountName: string, oldBalance: number, newBalance: number) => {
+    const diff = newBalance - oldBalance;
+    await createNotification("Savings Balance Updated", `${accountName} balance changed by ${diff >= 0 ? "+" : ""}${diff.toLocaleString()}.`, "info");
+    await logActivity("updated", "savings_account", accountName, `Updated savings balance of ${accountName} from ${oldBalance} to ${newBalance}`);
+  },
+  stockAdded: async (ticker: string, shares: number) => {
+    await createNotification("Stock Added", `${shares} shares of ${ticker} added to portfolio.`, "success");
+    await logActivity("added", "stock", ticker, `Added ${shares} shares of ${ticker}`);
+  },
+  stockDeleted: async (ticker: string) => {
+    await createNotification("Stock Removed", `${ticker} has been removed from portfolio.`, "alert");
+    await logActivity("deleted", "stock", ticker, `Removed ${ticker} from portfolio`);
+  },
+  stockUpdated: async (ticker: string) => {
+    await createNotification("Stock Updated", `${ticker} position has been updated.`, "info");
+    await logActivity("updated", "stock", ticker, `Updated ${ticker} position`);
+  },
+  cryptoAdded: async (symbol: string, amount: number) => {
+    await createNotification("Crypto Added", `${amount} ${symbol} added to portfolio.`, "success");
+    await logActivity("added", "crypto", symbol, `Added ${amount} ${symbol} to portfolio`);
+  },
+  cryptoDeleted: async (symbol: string) => {
+    await createNotification("Crypto Removed", `${symbol} has been removed from portfolio.`, "alert");
+    await logActivity("deleted", "crypto", symbol, `Removed ${symbol} from portfolio`);
+  },
+  cryptoUpdated: async (symbol: string) => {
+    await createNotification("Crypto Updated", `${symbol} position has been updated.`, "info");
+    await logActivity("updated", "crypto", symbol, `Updated ${symbol} position`);
+  },
+  addedToFavorites: async (ticker: string) => {
+    await createNotification("Added to Favorites", `${ticker} added to favorites.`, "info");
+    await logActivity("added", "favorite", ticker, `Added ${ticker} to favorites`);
+  },
+  removedFromFavorites: async (ticker: string) => {
+    await createNotification("Removed from Favorites", `${ticker} removed from favorites.`, "info");
+    await logActivity("deleted", "favorite", ticker, `Removed ${ticker} from favorites`);
+  },
 };

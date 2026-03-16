@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from "react";
-import { Bell, CheckCheck, Trash2, X } from "lucide-react";
+import { Bell, CheckCheck, Trash2 } from "lucide-react";
 import { supabase, getWorkspaceId } from "@/lib/supabase";
 import { getUserId } from "@/lib/auth";
 import { formatDate } from "@/lib/format";

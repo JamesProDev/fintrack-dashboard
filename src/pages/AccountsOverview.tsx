@@ -1,7 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
 import { Table2, RefreshCw } from "lucide-react";
-import { supabase } from "@/lib/supabase";
-import { getUserId } from "@/lib/auth";
+import { supabase, getWorkspaceId } from "@/lib/supabase";
 import { formatDate } from "@/lib/format";
 import { EmptyState } from "@/components/EmptyState";
 import type { CheckingAccount } from "@/types/database";
@@ -48,17 +47,17 @@ export default function AccountsOverview() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [rates, setRates] = useState<Record<string, number>>({ USD: 1, EUR: 0.92, GBP: 0.79 });
-  const userId = getUserId();
+  const workspaceId = getWorkspaceId();
 
   const fetchData = useCallback(async (silent = false) => {
-    if (!userId) { setLoading(false); return; }
+    if (!workspaceId) { setLoading(false); return; }
     if (!silent) setLoading(true);
     else setRefreshing(true);
 
     const [accountsRes, transfersRes, sendsRes] = await Promise.all([
-      supabase.from("checking_accounts").select("*").eq("user_id", userId).eq("is_active", true).order("created_at", { ascending: false }),
-      supabase.from("account_transfers").select(`*, from:from_account_id(account_name, bank_name, currency), to:to_account_id(account_name, bank_name, currency)`).eq("user_id", userId).order("transferred_at", { ascending: false }).limit(50),
-      supabase.from("account_sends").select(`*, from:from_account_id(account_name, bank_name)`).eq("user_id", userId).order("sent_at", { ascending: false }).limit(50),
+      supabase.from("checking_accounts").select("*").eq("workspace_id", workspaceId).eq("is_active", true).order("created_at", { ascending: false }),
+      supabase.from("account_transfers").select(`*, from:from_account_id(account_name, bank_name, currency), to:to_account_id(account_name, bank_name, currency)`).eq("workspace_id", workspaceId).order("transferred_at", { ascending: false }).limit(50),
+      supabase.from("account_sends").select(`*, from:from_account_id(account_name, bank_name)`).eq("workspace_id", workspaceId).order("sent_at", { ascending: false }).limit(50),
     ]);
 
     if (accountsRes.error) toast.error("Failed to load accounts");
@@ -68,7 +67,7 @@ export default function AccountsOverview() {
 
     if (!silent) setLoading(false);
     else setRefreshing(false);
-  }, [userId]);
+  }, [workspaceId]);
 
   useEffect(() => {
     fetchData();
@@ -76,13 +75,15 @@ export default function AccountsOverview() {
   }, [fetchData]);
 
   useEffect(() => {
-    if (!userId) return;
-    const accountsChannel = supabase.channel("overview-accounts")
-      .on("postgres_changes", { event: "*", schema: "public", table: "checking_accounts", filter: `user_id=eq.${userId}` }, () => fetchData(true))
+    if (!workspaceId) return;
+    const channel = supabase
+      .channel("overview-accounts")
+      .on("postgres_changes", { event: "*", schema: "public", table: "checking_accounts", filter: `workspace_id=eq.${workspaceId}` },
+        () => { fetchData(true); })
       .subscribe();
     const interval = setInterval(() => fetchData(true), 3000);
-    return () => { supabase.removeChannel(accountsChannel); clearInterval(interval); };
-  }, [userId, fetchData]);
+    return () => { supabase.removeChannel(channel); clearInterval(interval); };
+  }, [workspaceId, fetchData]);
 
   const totalInUSD = accounts.reduce((sum, acc) => {
     const rate = rates[acc.currency || "USD"] || 1;
@@ -93,12 +94,11 @@ export default function AccountsOverview() {
     const { error } = await supabase.from("account_sends").update({ status }).eq("id", id);
     if (error) { toast.error("Failed to update status"); return; }
     setSends((prev) => prev.map((s) => s.id === id ? { ...s, status } : s));
-
-    // Notification on status change
     const send = sends.find((s) => s.id === id);
     if (send) {
       await supabase.from("notifications").insert({
-        user_id: userId,
+        user_id: send.user_id,
+        workspace_id: workspaceId,
         title: `Send ${status.charAt(0).toUpperCase() + status.slice(1)}`,
         message: `Payment of ${formatWithCurrency(send.amount, send.currency)} to ${send.recipient_name} at ${send.recipient_bank} is now ${status}.`,
         type: status === "sent" ? "success" : status === "declined" ? "alert" : "info",
@@ -119,7 +119,6 @@ export default function AccountsOverview() {
 
   return (
     <div className="space-y-6">
-      {/* Header */}
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-xl font-semibold tracking-tight text-foreground">Accounts Overview</h1>
@@ -181,7 +180,7 @@ export default function AccountsOverview() {
         )}
       </div>
 
-      {/* Transfer History Table */}
+      {/* Transfer History */}
       <div className="rounded-lg bg-card p-5 shadow-stroke">
         <div className="mb-4 flex items-center justify-between">
           <h3 className="text-sm font-medium text-foreground">
@@ -227,7 +226,7 @@ export default function AccountsOverview() {
         )}
       </div>
 
-      {/* Send History Table */}
+      {/* Send History */}
       <div className="rounded-lg bg-card p-5 shadow-stroke">
         <div className="mb-4 flex items-center justify-between">
           <h3 className="text-sm font-medium text-foreground">
@@ -238,7 +237,7 @@ export default function AccountsOverview() {
           </h3>
         </div>
         {sends.length === 0 ? (
-          <p className="py-8 text-center text-sm text-muted-foreground">No sends yet — use the Send button on the Accounts page</p>
+          <p className="py-8 text-center text-sm text-muted-foreground">No sends yet</p>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left">

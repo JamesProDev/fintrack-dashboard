@@ -1,7 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
 import { Download, FileText, Search } from "lucide-react";
-import { supabase } from "@/lib/supabase";
-import { getUserId } from "@/lib/auth";
+import { supabase, getWorkspaceId } from "@/lib/supabase";
 import { formatDate } from "@/lib/format";
 import { toast } from "sonner";
 
@@ -59,26 +58,26 @@ export default function AccountsHistory() {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [sendSearch, setSendSearch] = useState("");
-  const userId = getUserId();
+  const workspaceId = getWorkspaceId();
 
   const fetchHistory = useCallback(async () => {
-    if (!userId) { setLoading(false); return; }
+    if (!workspaceId) { setLoading(false); return; }
     setLoading(true);
 
     const [historyRes, sendsRes] = await Promise.all([
-      supabase.from("checking_history")
+      supabase
+        .from("checking_history")
         .select("*, checking_accounts(account_name, bank_name, currency)")
-        .eq("user_id", userId)
+        .eq("user_id", (await supabase.from("checking_accounts").select("user_id").eq("workspace_id", workspaceId).limit(1)).data?.[0]?.user_id || "")
         .order("recorded_at", { ascending: false }),
-      supabase.from("account_sends")
+      supabase
+        .from("account_sends")
         .select("*, from:from_account_id(account_name, bank_name)")
-        .eq("user_id", userId)
+        .eq("workspace_id", workspaceId)
         .order("sent_at", { ascending: false }),
     ]);
 
-    if (historyRes.error) {
-      toast.error("Failed to load history");
-    } else {
+    if (!historyRes.error) {
       setHistory(
         (historyRes.data || []).map((h: any) => ({
           id: h.id,
@@ -111,7 +110,7 @@ export default function AccountsHistory() {
     }
 
     setLoading(false);
-  }, [userId]);
+  }, [workspaceId]);
 
   useEffect(() => {
     fetchHistory();
@@ -134,7 +133,6 @@ export default function AccountsHistory() {
       s.status.toLowerCase().includes(sendSearch.toLowerCase())
   );
 
-  // CSV Download — Balance History
   const downloadHistoryCSV = () => {
     const headers = ["Account", "Bank", "Date", "Previous Balance", "New Balance", "Change", "Currency", "Reason"];
     const rows = filteredHistory.map((h) => [
@@ -154,7 +152,6 @@ export default function AccountsHistory() {
     toast.success("Balance history CSV downloaded");
   };
 
-  // CSV Download — Send History
   const downloadSendsCSV = () => {
     const headers = ["From Account", "From Bank", "Recipient", "Recipient Bank", "Amount", "Currency", "Note", "Status", "Date"];
     const rows = filteredSends.map((s) => [
@@ -173,7 +170,6 @@ export default function AccountsHistory() {
     toast.success("Send history CSV downloaded");
   };
 
-  // PDF Download — Balance History
   const downloadHistoryPDF = () => {
     const printWindow = window.open("", "_blank");
     if (!printWindow) return;
@@ -189,21 +185,24 @@ export default function AccountsHistory() {
         <td>${h.change_reason}</td>
       </tr>`;
     }).join("");
-    printWindow.document.write(`<!DOCTYPE html><html><head><title>FinTrack — Balance History</title>
-    <style>*{margin:0;padding:0;box-sizing:border-box}body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#fff;color:#1a1a2e;padding:40px}
+    printWindow.document.write(`<!DOCTYPE html><html><head><title>FinTrack - Balance History</title>
+    <style>*{margin:0;padding:0;box-sizing:border-box}body{font-family:-apple-system,sans-serif;background:#fff;color:#1a1a2e;padding:40px}
     .header{display:flex;align-items:center;justify-content:space-between;margin-bottom:32px;padding-bottom:20px;border-bottom:2px solid #10b981}
     .logo{display:flex;align-items:center;gap:10px}.logo-icon{width:36px;height:36px;background:#10b981;border-radius:8px;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;font-size:16px}
     .logo-text{font-size:22px;font-weight:700}.report-meta{text-align:right;font-size:12px;color:#64748b}.report-title{font-size:18px;font-weight:600;margin-bottom:4px}
     .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-bottom:28px}.stat-card{background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:14px 16px}
     .stat-label{font-size:11px;color:#64748b;text-transform:uppercase;letter-spacing:.5px;margin-bottom:4px}.stat-value{font-size:20px;font-weight:700}
-    table{width:100%;border-collapse:collapse;font-size:12px}thead tr{background:#f1f5f9}th{padding:10px 12px;text-align:left;font-weight:600;font-size:10px;text-transform:uppercase;letter-spacing:.5px;color:#64748b;border-bottom:1px solid #e2e8f0}
+    table{width:100%;border-collapse:collapse;font-size:12px}thead tr{background:#f1f5f9}
+    th{padding:10px 12px;text-align:left;font-weight:600;font-size:10px;text-transform:uppercase;letter-spacing:.5px;color:#64748b;border-bottom:1px solid #e2e8f0}
     td{padding:10px 12px;border-bottom:1px solid #f1f5f9;color:#334155}tr:last-child td{border-bottom:none}
     .footer{margin-top:32px;padding-top:16px;border-top:1px solid #e2e8f0;font-size:11px;color:#94a3b8;display:flex;justify-content:space-between}
     </style></head><body>
-    <div class="header"><div class="logo"><div class="logo-icon">F</div><span class="logo-text">FinTrack</span></div>
-    <div class="report-meta"><div class="report-title">Balance History Report</div>
-    <div>Generated: ${new Date().toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" })}</div>
-    <div>${filteredHistory.length} records</div></div></div>
+    <div class="header">
+      <div class="logo"><div class="logo-icon">F</div><span class="logo-text">FinTrack</span></div>
+      <div class="report-meta"><div class="report-title">Balance History Report</div>
+      <div>Generated: ${new Date().toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" })}</div>
+      <div>${filteredHistory.length} records</div></div>
+    </div>
     <div class="stats">
       <div class="stat-card"><div class="stat-label">Total Records</div><div class="stat-value">${filteredHistory.length}</div></div>
       <div class="stat-card"><div class="stat-label">Increases</div><div class="stat-value" style="color:#10b981">${filteredHistory.filter((h) => h.new_balance > h.old_balance).length}</div></div>
@@ -211,13 +210,12 @@ export default function AccountsHistory() {
     </div>
     <table><thead><tr><th>Account</th><th>Bank</th><th>Date</th><th>Previous</th><th>New</th><th>Change</th><th>Reason</th></tr></thead>
     <tbody>${rows}</tbody></table>
-    <div class="footer"><span>FinTrack — Personal Finance Dashboard</span><span>Confidential</span></div>
+    <div class="footer"><span>FinTrack - Personal Finance Dashboard</span><span>Confidential</span></div>
     <script>window.onload=function(){window.print()}</script></body></html>`);
     printWindow.document.close();
     toast.success("PDF ready to print/save");
   };
 
-  // PDF Download — Send History
   const downloadSendsPDF = () => {
     const printWindow = window.open("", "_blank");
     if (!printWindow) return;
@@ -230,33 +228,33 @@ export default function AccountsHistory() {
       <td><span style="background:${statusColors[s.status]}20;color:${statusColors[s.status]};padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600;text-transform:capitalize">${s.status}</span></td>
       <td>${new Date(s.sent_at).toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" })}</td>
     </tr>`).join("");
-    const totalSent = filteredSends.filter((s) => s.status === "sent").length;
-    const totalPending = filteredSends.filter((s) => s.status === "pending").length;
-    const totalDeclined = filteredSends.filter((s) => s.status === "declined").length;
-    printWindow.document.write(`<!DOCTYPE html><html><head><title>FinTrack — Send History</title>
-    <style>*{margin:0;padding:0;box-sizing:border-box}body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#fff;color:#1a1a2e;padding:40px}
+    printWindow.document.write(`<!DOCTYPE html><html><head><title>FinTrack - Send History</title>
+    <style>*{margin:0;padding:0;box-sizing:border-box}body{font-family:-apple-system,sans-serif;background:#fff;color:#1a1a2e;padding:40px}
     .header{display:flex;align-items:center;justify-content:space-between;margin-bottom:32px;padding-bottom:20px;border-bottom:2px solid #10b981}
     .logo{display:flex;align-items:center;gap:10px}.logo-icon{width:36px;height:36px;background:#10b981;border-radius:8px;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;font-size:16px}
     .logo-text{font-size:22px;font-weight:700}.report-meta{text-align:right;font-size:12px;color:#64748b}.report-title{font-size:18px;font-weight:600;margin-bottom:4px}
     .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin-bottom:28px}.stat-card{background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:14px 16px}
     .stat-label{font-size:11px;color:#64748b;text-transform:uppercase;letter-spacing:.5px;margin-bottom:4px}.stat-value{font-size:20px;font-weight:700}
-    table{width:100%;border-collapse:collapse;font-size:12px}thead tr{background:#f1f5f9}th{padding:10px 12px;text-align:left;font-weight:600;font-size:10px;text-transform:uppercase;letter-spacing:.5px;color:#64748b;border-bottom:1px solid #e2e8f0}
+    table{width:100%;border-collapse:collapse;font-size:12px}thead tr{background:#f1f5f9}
+    th{padding:10px 12px;text-align:left;font-weight:600;font-size:10px;text-transform:uppercase;letter-spacing:.5px;color:#64748b;border-bottom:1px solid #e2e8f0}
     td{padding:10px 12px;border-bottom:1px solid #f1f5f9;color:#334155;vertical-align:middle}tr:last-child td{border-bottom:none}
     .footer{margin-top:32px;padding-top:16px;border-top:1px solid #e2e8f0;font-size:11px;color:#94a3b8;display:flex;justify-content:space-between}
     </style></head><body>
-    <div class="header"><div class="logo"><div class="logo-icon">F</div><span class="logo-text">FinTrack</span></div>
-    <div class="report-meta"><div class="report-title">Send History Report</div>
-    <div>Generated: ${new Date().toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" })}</div>
-    <div>${filteredSends.length} records</div></div></div>
+    <div class="header">
+      <div class="logo"><div class="logo-icon">F</div><span class="logo-text">FinTrack</span></div>
+      <div class="report-meta"><div class="report-title">Send History Report</div>
+      <div>Generated: ${new Date().toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" })}</div>
+      <div>${filteredSends.length} records</div></div>
+    </div>
     <div class="stats">
-      <div class="stat-card"><div class="stat-label">Total Sends</div><div class="stat-value">${filteredSends.length}</div></div>
-      <div class="stat-card"><div class="stat-label">Sent</div><div class="stat-value" style="color:#10b981">${totalSent}</div></div>
-      <div class="stat-card"><div class="stat-label">Pending</div><div class="stat-value" style="color:#f59e0b">${totalPending}</div></div>
-      <div class="stat-card"><div class="stat-label">Declined</div><div class="stat-value" style="color:#ef4444">${totalDeclined}</div></div>
+      <div class="stat-card"><div class="stat-label">Total</div><div class="stat-value">${filteredSends.length}</div></div>
+      <div class="stat-card"><div class="stat-label">Sent</div><div class="stat-value" style="color:#10b981">${filteredSends.filter((s) => s.status === "sent").length}</div></div>
+      <div class="stat-card"><div class="stat-label">Pending</div><div class="stat-value" style="color:#f59e0b">${filteredSends.filter((s) => s.status === "pending").length}</div></div>
+      <div class="stat-card"><div class="stat-label">Declined</div><div class="stat-value" style="color:#ef4444">${filteredSends.filter((s) => s.status === "declined").length}</div></div>
     </div>
     <table><thead><tr><th>From Account</th><th>Recipient</th><th>Bank</th><th>Amount</th><th>Note</th><th>Status</th><th>Date</th></tr></thead>
     <tbody>${rows}</tbody></table>
-    <div class="footer"><span>FinTrack — Personal Finance Dashboard</span><span>Confidential</span></div>
+    <div class="footer"><span>FinTrack - Personal Finance Dashboard</span><span>Confidential</span></div>
     <script>window.onload=function(){window.print()}</script></body></html>`);
     printWindow.document.close();
     toast.success("PDF ready to print/save");
@@ -264,7 +262,6 @@ export default function AccountsHistory() {
 
   return (
     <div className="space-y-6">
-      {/* Header */}
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-xl font-semibold tracking-tight text-foreground">Balance & Send History</h1>
@@ -353,7 +350,7 @@ export default function AccountsHistory() {
         {loading ? (
           <div className="space-y-2">{[1, 2, 3].map((i) => <div key={i} className="h-10 animate-pulse rounded bg-muted" />)}</div>
         ) : filteredSends.length === 0 ? (
-          <p className="py-8 text-center text-sm text-muted-foreground">No sends yet — use the Send button on the Accounts page</p>
+          <p className="py-8 text-center text-sm text-muted-foreground">No sends yet</p>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left">

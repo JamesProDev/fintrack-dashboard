@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
 import { Plus, Wallet, Pencil, Trash2, X, ArrowLeftRight, ChevronRight, Send } from "lucide-react";
-import { supabase } from "@/lib/supabase";
+import { supabase, getWorkspaceId } from "@/lib/supabase";
 import { getUserId } from "@/lib/auth";
 import { formatDate } from "@/lib/format";
 import { SkeletonCard } from "@/components/SkeletonCard";
@@ -27,10 +27,7 @@ async function fetchExchangeRates(): Promise<Record<string, number>> {
 
 function formatWithCurrency(amount: number, currency: string): string {
   const symbol = CURRENCY_SYMBOLS[currency] || currency + " ";
-  return `${symbol}${amount.toLocaleString("en-US", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })}`;
+  return `${symbol}${amount.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
 export default function Accounts() {
@@ -45,50 +42,35 @@ export default function Accounts() {
   const [newBalance, setNewBalance] = useState("");
   const [balanceNote, setBalanceNote] = useState("");
   const [saving, setSaving] = useState(false);
-  const [rates, setRates] = useState<Record<string, number>>({
-    USD: 1, EUR: 0.92, GBP: 0.79,
-  });
+  const [rates, setRates] = useState<Record<string, number>>({ USD: 1, EUR: 0.92, GBP: 0.79 });
   const [newAccount, setNewAccount] = useState({
-    bank_name: "",
-    account_name: "",
-    balance: "",
-    currency: "EUR",
-    account_type: "checking",
-    notes: "",
+    bank_name: "", account_name: "", balance: "",
+    currency: "EUR", account_type: "checking", notes: "",
   });
   const [transfer, setTransfer] = useState({
-    from_account_id: "",
-    to_account_id: "",
-    amount: "",
-    note: "",
+    from_account_id: "", to_account_id: "", amount: "", note: "",
   });
   const [send, setSend] = useState({
-    from_account_id: "",
-    recipient_bank: "",
-    recipient_name: "",
-    amount: "",
-    note: "",
-    status: "pending",
+    from_account_id: "", recipient_bank: "", recipient_name: "",
+    amount: "", note: "", status: "pending",
   });
 
   const userId = getUserId();
+  const workspaceId = getWorkspaceId();
 
   const fetchAccounts = useCallback(async () => {
-    if (!userId) { setLoading(false); return; }
+    if (!workspaceId) { setLoading(false); return; }
     setLoading(true);
     const { data, error } = await supabase
       .from("checking_accounts")
       .select("*")
-      .eq("user_id", userId)
+      .eq("workspace_id", workspaceId)
       .eq("is_active", true)
       .order("created_at", { ascending: false });
-    if (error) {
-      toast.error("Failed to load accounts: " + error.message);
-    } else {
-      setAccounts(data || []);
-    }
+    if (error) toast.error("Failed to load accounts: " + error.message);
+    else setAccounts(data || []);
     setLoading(false);
-  }, [userId]);
+  }, [workspaceId]);
 
   useEffect(() => {
     fetchAccounts();
@@ -96,16 +78,16 @@ export default function Accounts() {
   }, [fetchAccounts]);
 
   useEffect(() => {
-    if (!userId) return;
+    if (!workspaceId) return;
     const channel = supabase
       .channel("accounts-realtime")
       .on("postgres_changes", {
         event: "UPDATE", schema: "public",
-        table: "checking_accounts", filter: `user_id=eq.${userId}`,
+        table: "checking_accounts", filter: `workspace_id=eq.${workspaceId}`,
       }, () => { fetchAccounts(); })
       .subscribe();
     return () => { supabase.removeChannel(channel); };
-  }, [userId, fetchAccounts]);
+  }, [workspaceId, fetchAccounts]);
 
   const totalInUSD = accounts.reduce((sum, acc) => {
     const rate = rates[acc.currency || "USD"] || 1;
@@ -113,14 +95,12 @@ export default function Accounts() {
   }, 0);
 
   const handleAddAccount = async () => {
-    if (!userId) { toast.error("No user ID"); return; }
-    if (!newAccount.bank_name || !newAccount.account_name) {
-      toast.error("Please fill in bank name and account name");
-      return;
-    }
+    if (!userId || !workspaceId) { toast.error("No user ID"); return; }
+    if (!newAccount.bank_name || !newAccount.account_name) { toast.error("Please fill in bank name and account name"); return; }
     setSaving(true);
     const { error } = await supabase.from("checking_accounts").insert({
       user_id: userId,
+      workspace_id: workspaceId,
       bank_name: newAccount.bank_name,
       account_name: newAccount.account_name,
       balance: parseFloat(newAccount.balance) || 0,
@@ -128,9 +108,8 @@ export default function Accounts() {
       account_type: newAccount.account_type || "checking",
       notes: newAccount.notes || null,
     });
-    if (error) {
-      toast.error("Failed to add account: " + error.message);
-    } else {
+    if (error) toast.error("Failed to add account: " + error.message);
+    else {
       toast.success("Account added successfully");
       notify.checkingAdded(newAccount.bank_name, newAccount.account_name, parseFloat(newAccount.balance) || 0);
       setAddModal(false);
@@ -148,10 +127,9 @@ export default function Accounts() {
       .from("checking_accounts")
       .update({ balance: newBal })
       .eq("id", editModal.id)
-      .eq("user_id", userId);
-    if (error) {
-      toast.error("Failed to update balance: " + error.message);
-    } else {
+      .eq("workspace_id", workspaceId);
+    if (error) toast.error("Failed to update balance: " + error.message);
+    else {
       toast.success("Balance updated");
       notify.checkingUpdated(editModal.account_name, editModal.balance, newBal);
       fetchAccounts();
@@ -168,10 +146,9 @@ export default function Accounts() {
       .from("checking_accounts")
       .update({ is_active: false })
       .eq("id", id)
-      .eq("user_id", userId);
-    if (error) {
-      toast.error("Failed to delete account: " + error.message);
-    } else {
+      .eq("workspace_id", workspaceId);
+    if (error) toast.error("Failed to delete account: " + error.message);
+    else {
       toast.success("Account deleted");
       notify.checkingDeleted(account?.account_name || "Account", account?.bank_name || "");
       fetchAccounts();
@@ -180,7 +157,7 @@ export default function Accounts() {
   };
 
   const handleTransfer = async () => {
-    if (!userId) return;
+    if (!userId || !workspaceId) return;
     if (!transfer.from_account_id || !transfer.to_account_id) { toast.error("Please select both accounts"); return; }
     if (transfer.from_account_id === transfer.to_account_id) { toast.error("Cannot transfer to the same account"); return; }
     const amount = parseFloat(transfer.amount);
@@ -188,10 +165,7 @@ export default function Accounts() {
     const fromAccount = accounts.find((a) => a.id === transfer.from_account_id);
     const toAccount = accounts.find((a) => a.id === transfer.to_account_id);
     if (!fromAccount || !toAccount) return;
-    if (fromAccount.balance < amount) {
-      toast.error(`Insufficient balance. Available: ${formatWithCurrency(fromAccount.balance, fromAccount.currency || "USD")}`);
-      return;
-    }
+    if (fromAccount.balance < amount) { toast.error(`Insufficient balance. Available: ${formatWithCurrency(fromAccount.balance, fromAccount.currency || "USD")}`); return; }
     setSaving(true);
     let convertedAmount = amount;
     let exchangeRate = 1;
@@ -203,16 +177,13 @@ export default function Accounts() {
     }
     const newFromBalance = parseFloat((fromAccount.balance - amount).toFixed(2));
     const newToBalance = parseFloat((toAccount.balance + convertedAmount).toFixed(2));
-    const { error: fromError } = await supabase
-      .from("checking_accounts").update({ balance: newFromBalance })
-      .eq("id", fromAccount.id).eq("user_id", userId);
-    if (fromError) { toast.error("Transfer failed on source: " + fromError.message); setSaving(false); return; }
-    const { error: toError } = await supabase
-      .from("checking_accounts").update({ balance: newToBalance })
-      .eq("id", toAccount.id).eq("user_id", userId);
-    if (toError) { toast.error("Transfer failed on destination: " + toError.message); setSaving(false); return; }
+    const { error: fromError } = await supabase.from("checking_accounts").update({ balance: newFromBalance }).eq("id", fromAccount.id).eq("workspace_id", workspaceId);
+    if (fromError) { toast.error("Transfer failed: " + fromError.message); setSaving(false); return; }
+    const { error: toError } = await supabase.from("checking_accounts").update({ balance: newToBalance }).eq("id", toAccount.id).eq("workspace_id", workspaceId);
+    if (toError) { toast.error("Transfer failed: " + toError.message); setSaving(false); return; }
     await supabase.from("account_transfers").insert({
       user_id: userId,
+      workspace_id: workspaceId,
       from_account_id: fromAccount.id,
       to_account_id: toAccount.id,
       amount,
@@ -223,9 +194,9 @@ export default function Accounts() {
       note: transfer.note || null,
       transferred_at: new Date().toISOString(),
     });
-    // Notification
     await supabase.from("notifications").insert({
       user_id: userId,
+      workspace_id: workspaceId,
       title: "Money Transferred",
       message: `${formatWithCurrency(amount, fromAccount.currency || "USD")} transferred from ${fromAccount.account_name} to ${toAccount.account_name}.`,
       type: "success",
@@ -239,7 +210,7 @@ export default function Accounts() {
   };
 
   const handleSend = async () => {
-    if (!userId) return;
+    if (!userId || !workspaceId) return;
     if (!send.from_account_id) { toast.error("Please select a source account"); return; }
     if (!send.recipient_bank) { toast.error("Please enter recipient bank"); return; }
     if (!send.recipient_name) { toast.error("Please enter recipient name"); return; }
@@ -247,37 +218,28 @@ export default function Accounts() {
     if (!amount || amount <= 0) { toast.error("Please enter a valid amount"); return; }
     const fromAccount = accounts.find((a) => a.id === send.from_account_id);
     if (!fromAccount) return;
-    if (fromAccount.balance < amount) {
-      toast.error(`Insufficient balance. Available: ${formatWithCurrency(fromAccount.balance, fromAccount.currency || "USD")}`);
-      return;
-    }
+    if (fromAccount.balance < amount) { toast.error(`Insufficient balance. Available: ${formatWithCurrency(fromAccount.balance, fromAccount.currency || "USD")}`); return; }
     setSaving(true);
-    // Deduct from account
     const newBalance = parseFloat((fromAccount.balance - amount).toFixed(2));
-    const { error: balanceError } = await supabase
-      .from("checking_accounts")
-      .update({ balance: newBalance })
-      .eq("id", fromAccount.id)
-      .eq("user_id", userId);
+    const { error: balanceError } = await supabase.from("checking_accounts").update({ balance: newBalance }).eq("id", fromAccount.id).eq("workspace_id", workspaceId);
     if (balanceError) { toast.error("Failed to deduct balance: " + balanceError.message); setSaving(false); return; }
-    // Record the send
-    const { error: sendError } = await supabase.from("account_sends").insert({
+    await supabase.from("account_sends").insert({
       user_id: userId,
+      workspace_id: workspaceId,
       from_account_id: fromAccount.id,
       recipient_bank: send.recipient_bank,
       recipient_name: send.recipient_name,
       amount,
       currency: fromAccount.currency || "USD",
       note: send.note || null,
-      status: "pending",
+      status: send.status,
       sent_at: new Date().toISOString(),
     });
-    if (sendError) { toast.error("Failed to record send: " + sendError.message); setSaving(false); return; }
-    // Notification
     await supabase.from("notifications").insert({
       user_id: userId,
+      workspace_id: workspaceId,
       title: "Money Sent",
-      message: `${formatWithCurrency(amount, fromAccount.currency || "USD")} sent to ${send.recipient_name} at ${send.recipient_bank} from ${fromAccount.account_name}. Status: Pending.`,
+      message: `${formatWithCurrency(amount, fromAccount.currency || "USD")} sent to ${send.recipient_name} at ${send.recipient_bank} from ${fromAccount.account_name}. Status: ${send.status}.`,
       type: "info",
       is_read: false,
     });
@@ -288,7 +250,6 @@ export default function Accounts() {
     setSaving(false);
   };
 
-  // Transfer preview
   const fromAcc = accounts.find((a) => a.id === transfer.from_account_id);
   const toAcc = accounts.find((a) => a.id === transfer.to_account_id);
   const transferAmount = parseFloat(transfer.amount) || 0;
@@ -298,13 +259,11 @@ export default function Accounts() {
     const toRate = rates[toAcc.currency || "USD"] || 1;
     convertedPreview = parseFloat((transferAmount * (toRate / fromRate)).toFixed(2));
   }
-
   const sendFromAcc = accounts.find((a) => a.id === send.from_account_id);
   const sendAmount = parseFloat(send.amount) || 0;
 
   return (
     <div className="space-y-6">
-      {/* Header */}
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-xl font-semibold tracking-tight text-foreground">Checking Accounts</h1>
@@ -316,45 +275,25 @@ export default function Accounts() {
           </p>
         </div>
         <div className="flex gap-2">
-          <button
-            onClick={() => setSendModal(true)}
-            disabled={accounts.length === 0}
-            className="flex items-center gap-2 rounded-lg bg-muted px-4 py-2 text-sm font-medium text-foreground transition-all hover:bg-accent disabled:opacity-40"
-          >
+          <button onClick={() => setSendModal(true)} disabled={accounts.length === 0} className="flex items-center gap-2 rounded-lg bg-muted px-4 py-2 text-sm font-medium text-foreground transition-all hover:bg-accent disabled:opacity-40">
             <Send className="h-4 w-4" /> Send
           </button>
-          <button
-            onClick={() => setTransferModal(true)}
-            disabled={accounts.length < 2}
-            className="flex items-center gap-2 rounded-lg bg-muted px-4 py-2 text-sm font-medium text-foreground transition-all hover:bg-accent disabled:opacity-40"
-          >
+          <button onClick={() => setTransferModal(true)} disabled={accounts.length < 2} className="flex items-center gap-2 rounded-lg bg-muted px-4 py-2 text-sm font-medium text-foreground transition-all hover:bg-accent disabled:opacity-40">
             <ArrowLeftRight className="h-4 w-4" /> Transfer
           </button>
-          <button
-            onClick={() => setAddModal(true)}
-            className="flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-all hover:brightness-110 active:scale-[0.98]"
-          >
+          <button onClick={() => setAddModal(true)} className="flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-all hover:brightness-110 active:scale-[0.98]">
             <Plus className="h-4 w-4" /> Add Account
           </button>
         </div>
       </div>
 
-      {/* Cards Grid */}
       {loading ? (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
           {[1, 2, 3].map((i) => <div key={i} className="h-48 animate-pulse rounded-lg bg-muted" />)}
         </div>
       ) : accounts.length === 0 ? (
-        <EmptyState
-          icon={Wallet}
-          title="No checking accounts yet"
-          description="Add your first one to start tracking"
-          action={
-            <button onClick={() => setAddModal(true)} className="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground">
-              Add Account
-            </button>
-          }
-        />
+        <EmptyState icon={Wallet} title="No checking accounts yet" description="Add your first one to start tracking"
+          action={<button onClick={() => setAddModal(true)} className="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground">Add Account</button>} />
       ) : (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
           {accounts.map((acc) => (
@@ -370,9 +309,7 @@ export default function Accounts() {
                   <ChevronRight className="h-3.5 w-3.5 text-muted-foreground" />
                 </div>
               </button>
-              <p className="mt-4 text-2xl font-semibold tracking-tight text-foreground">
-                {formatWithCurrency(acc.balance, acc.currency || "USD")}
-              </p>
+              <p className="mt-4 text-2xl font-semibold tracking-tight text-foreground">{formatWithCurrency(acc.balance, acc.currency || "USD")}</p>
               <p className="mt-0.5 text-xs text-muted-foreground">
                 ≈ ${(acc.balance / (rates[acc.currency || "USD"] || 1)).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USD
               </p>
@@ -382,22 +319,16 @@ export default function Accounts() {
                 ))}
               </div>
               <div className="mt-4 flex gap-2">
-                <button
-                  onClick={() => { setEditModal(acc); setNewBalance(acc.balance.toString()); }}
-                  className="flex flex-1 items-center justify-center gap-1.5 rounded-md bg-muted py-2 text-xs font-medium text-foreground transition-colors hover:bg-accent"
-                >
+                <button onClick={() => { setEditModal(acc); setNewBalance(acc.balance.toString()); }}
+                  className="flex flex-1 items-center justify-center gap-1.5 rounded-md bg-muted py-2 text-xs font-medium text-foreground transition-colors hover:bg-accent">
                   <Pencil className="h-3 w-3" /> Edit Balance
                 </button>
-                <button
-                  onClick={() => { setSend((p) => ({ ...p, from_account_id: acc.id })); setSendModal(true); }}
-                  className="flex items-center justify-center rounded-md bg-muted px-3 py-2 text-xs text-indigo-400 transition-colors hover:bg-indigo-500/10"
-                >
+                <button onClick={() => { setSend((p) => ({ ...p, from_account_id: acc.id })); setSendModal(true); }}
+                  className="flex items-center justify-center rounded-md bg-muted px-3 py-2 text-xs text-indigo-400 transition-colors hover:bg-indigo-500/10">
                   <Send className="h-3 w-3" />
                 </button>
-                <button
-                  onClick={() => setDeleteConfirm(acc.id)}
-                  className="flex items-center justify-center rounded-md bg-muted px-3 py-2 text-xs text-destructive transition-colors hover:bg-destructive/10"
-                >
+                <button onClick={() => setDeleteConfirm(acc.id)}
+                  className="flex items-center justify-center rounded-md bg-muted px-3 py-2 text-xs text-destructive transition-colors hover:bg-destructive/10">
                   <Trash2 className="h-3 w-3" />
                 </button>
               </div>
@@ -416,9 +347,7 @@ export default function Accounts() {
                   <p className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">Bank</p>
                   <p className="mt-0.5 text-lg font-semibold text-foreground">{detailModal.bank_name}</p>
                 </div>
-                <span className="rounded-full bg-indigo-500/10 px-3 py-1 text-xs font-medium text-indigo-400">
-                  {detailModal.account_type || "checking"}
-                </span>
+                <span className="rounded-full bg-indigo-500/10 px-3 py-1 text-xs font-medium text-indigo-400">{detailModal.account_type || "checking"}</span>
               </div>
             </div>
             <div className="grid grid-cols-2 gap-3">
@@ -443,22 +372,16 @@ export default function Accounts() {
               </div>
             )}
             <div className="flex gap-2 pt-1">
-              <button
-                onClick={() => { setDetailModal(null); setEditModal(detailModal); setNewBalance(detailModal.balance.toString()); }}
-                className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-muted py-2.5 text-xs font-medium text-foreground transition-colors hover:bg-accent"
-              >
+              <button onClick={() => { setDetailModal(null); setEditModal(detailModal); setNewBalance(detailModal.balance.toString()); }}
+                className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-muted py-2.5 text-xs font-medium text-foreground transition-colors hover:bg-accent">
                 <Pencil className="h-3.5 w-3.5" /> Edit Balance
               </button>
-              <button
-                onClick={() => { setDetailModal(null); setTransfer((p) => ({ ...p, from_account_id: detailModal.id })); setTransferModal(true); }}
-                className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-muted py-2.5 text-xs font-medium text-foreground transition-colors hover:bg-accent"
-              >
+              <button onClick={() => { setDetailModal(null); setTransfer((p) => ({ ...p, from_account_id: detailModal.id })); setTransferModal(true); }}
+                className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-muted py-2.5 text-xs font-medium text-foreground transition-colors hover:bg-accent">
                 <ArrowLeftRight className="h-3.5 w-3.5" /> Transfer
               </button>
-              <button
-                onClick={() => { setDetailModal(null); setSend((p) => ({ ...p, from_account_id: detailModal.id })); setSendModal(true); }}
-                className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-muted py-2.5 text-xs font-medium text-foreground transition-colors hover:bg-accent"
-              >
+              <button onClick={() => { setDetailModal(null); setSend((p) => ({ ...p, from_account_id: detailModal.id })); setSendModal(true); }}
+                className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-muted py-2.5 text-xs font-medium text-foreground transition-colors hover:bg-accent">
                 <Send className="h-3.5 w-3.5" /> Send
               </button>
             </div>
@@ -466,71 +389,41 @@ export default function Accounts() {
         </Modal>
       )}
 
-      {/* Send Money Modal */}
+      {/* Send Modal */}
       {sendModal && (
         <Modal onClose={() => setSendModal(false)} title="Send Money">
           <div className="space-y-4">
             <div>
               <label className="mb-1.5 block text-xs font-medium text-muted-foreground">From Account</label>
               <div className="relative">
-                <select
-                  value={send.from_account_id}
-                  onChange={(e) => setSend((p) => ({ ...p, from_account_id: e.target.value }))}
-                  className="w-full appearance-none rounded-lg border border-border bg-muted px-3 py-2.5 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
-                >
+                <select value={send.from_account_id} onChange={(e) => setSend((p) => ({ ...p, from_account_id: e.target.value }))}
+                  className="w-full appearance-none rounded-lg border border-border bg-muted px-3 py-2.5 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary">
                   <option value="">Select account</option>
                   {accounts.map((acc) => (
-                    <option key={acc.id} value={acc.id}>
-                      {acc.bank_name} — {acc.account_name} ({formatWithCurrency(acc.balance, acc.currency || "USD")})
-                    </option>
+                    <option key={acc.id} value={acc.id}>{acc.bank_name} — {acc.account_name} ({formatWithCurrency(acc.balance, acc.currency || "USD")})</option>
                   ))}
                 </select>
                 <div className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground">
                   <svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M2 4l4 4 4-4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/></svg>
                 </div>
               </div>
-              {sendFromAcc && (
-                <p className="mt-1 text-[11px] text-muted-foreground">
-                  Available: {formatWithCurrency(sendFromAcc.balance, sendFromAcc.currency || "USD")}
-                </p>
-              )}
+              {sendFromAcc && <p className="mt-1 text-[11px] text-muted-foreground">Available: {formatWithCurrency(sendFromAcc.balance, sendFromAcc.currency || "USD")}</p>}
             </div>
-
             <div>
               <label className="mb-1.5 block text-xs font-medium text-muted-foreground">Recipient Bank</label>
-              <input
-                value={send.recipient_bank}
-                onChange={(e) => setSend((p) => ({ ...p, recipient_bank: e.target.value }))}
-                placeholder="e.g. HSBC, Barclays, Chase"
-                className="w-full rounded-lg border border-border bg-muted px-3 py-2.5 text-sm text-foreground placeholder:text-muted-foreground/50 focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
-              />
+              <input value={send.recipient_bank} onChange={(e) => setSend((p) => ({ ...p, recipient_bank: e.target.value }))} placeholder="e.g. HSBC, Barclays"
+                className="w-full rounded-lg border border-border bg-muted px-3 py-2.5 text-sm text-foreground placeholder:text-muted-foreground/50 focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary" />
             </div>
-
             <div>
               <label className="mb-1.5 block text-xs font-medium text-muted-foreground">Recipient Name</label>
-              <input
-                value={send.recipient_name}
-                onChange={(e) => setSend((p) => ({ ...p, recipient_name: e.target.value }))}
-                placeholder="e.g. John Smith"
-                className="w-full rounded-lg border border-border bg-muted px-3 py-2.5 text-sm text-foreground placeholder:text-muted-foreground/50 focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
-              />
+              <input value={send.recipient_name} onChange={(e) => setSend((p) => ({ ...p, recipient_name: e.target.value }))} placeholder="e.g. John Smith"
+                className="w-full rounded-lg border border-border bg-muted px-3 py-2.5 text-sm text-foreground placeholder:text-muted-foreground/50 focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary" />
             </div>
-
             <div>
-              <label className="mb-1.5 block text-xs font-medium text-muted-foreground">
-                Amount {sendFromAcc ? `(${sendFromAcc.currency || "USD"})` : ""}
-              </label>
-              <input
-                type="number"
-                step="0.01"
-                value={send.amount}
-                onChange={(e) => setSend((p) => ({ ...p, amount: e.target.value }))}
-                placeholder="e.g. 500.00"
-                className="w-full rounded-lg border border-border bg-muted px-3 py-2.5 text-sm text-foreground placeholder:text-muted-foreground/50 focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
-              />
+              <label className="mb-1.5 block text-xs font-medium text-muted-foreground">Amount {sendFromAcc ? `(${sendFromAcc.currency || "USD"})` : ""}</label>
+              <input type="number" step="0.01" value={send.amount} onChange={(e) => setSend((p) => ({ ...p, amount: e.target.value }))} placeholder="e.g. 500.00"
+                className="w-full rounded-lg border border-border bg-muted px-3 py-2.5 text-sm text-foreground placeholder:text-muted-foreground/50 focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary" />
             </div>
-
-            {/* Balance preview */}
             {sendFromAcc && sendAmount > 0 && (
               <div className={`rounded-lg border px-3 py-2.5 ${sendAmount > sendFromAcc.balance ? "border-destructive/30 bg-destructive/10" : "border-primary/30 bg-primary/5"}`}>
                 {sendAmount > sendFromAcc.balance ? (
@@ -538,52 +431,35 @@ export default function Accounts() {
                 ) : (
                   <>
                     <p className="text-[11px] text-muted-foreground">Balance after send</p>
-                    <p className="text-sm font-semibold text-foreground">
-                      {formatWithCurrency(sendFromAcc.balance - sendAmount, sendFromAcc.currency || "USD")}
-                    </p>
+                    <p className="text-sm font-semibold text-foreground">{formatWithCurrency(sendFromAcc.balance - sendAmount, sendFromAcc.currency || "USD")}</p>
                   </>
                 )}
               </div>
             )}
-
             <div>
               <label className="mb-1.5 block text-xs font-medium text-muted-foreground">Note (optional)</label>
-              <input
-                value={send.note}
-                onChange={(e) => setSend((p) => ({ ...p, note: e.target.value }))}
-                placeholder="e.g. Invoice #123, Rent payment"
-                className="w-full rounded-lg border border-border bg-muted px-3 py-2.5 text-sm text-foreground placeholder:text-muted-foreground/50 focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
-              />
+              <input value={send.note} onChange={(e) => setSend((p) => ({ ...p, note: e.target.value }))} placeholder="e.g. Invoice #123"
+                className="w-full rounded-lg border border-border bg-muted px-3 py-2.5 text-sm text-foreground placeholder:text-muted-foreground/50 focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary" />
             </div>
-
-            {/* Status selector */}
             <div>
               <label className="mb-1.5 block text-xs font-medium text-muted-foreground">Status</label>
               <div className="flex gap-2">
                 {["pending", "sent", "declined"].map((s) => (
-                  <button
-                    key={s}
-                    type="button"
-                    onClick={() => setSend((p) => ({ ...p, status: s }))}
+                  <button key={s} type="button" onClick={() => setSend((p) => ({ ...p, status: s }))}
                     className={`flex-1 rounded-lg border py-2 text-xs font-medium capitalize transition-colors ${
                       send.status === s
                         ? s === "sent" ? "border-primary bg-primary/10 text-primary"
                           : s === "declined" ? "border-destructive bg-destructive/10 text-destructive"
                           : "border-amber-500 bg-amber-500/10 text-amber-500"
                         : "border-border bg-muted text-muted-foreground hover:bg-accent"
-                    }`}
-                  >
+                    }`}>
                     {s}
                   </button>
                 ))}
               </div>
             </div>
-
-            <button
-              onClick={handleSend}
-              disabled={saving || !send.from_account_id || !send.recipient_bank || !send.recipient_name || !send.amount || (sendFromAcc ? sendAmount > sendFromAcc.balance : false)}
-              className="w-full rounded-lg bg-primary py-2.5 text-sm font-medium text-primary-foreground transition-all hover:brightness-110 active:scale-[0.98] disabled:opacity-50"
-            >
+            <button onClick={handleSend} disabled={saving || !send.from_account_id || !send.recipient_bank || !send.recipient_name || !send.amount || (sendFromAcc ? sendAmount > sendFromAcc.balance : false)}
+              className="w-full rounded-lg bg-primary py-2.5 text-sm font-medium text-primary-foreground transition-all hover:brightness-110 active:scale-[0.98] disabled:opacity-50">
               {saving ? "Sending…" : "Confirm Send"}
             </button>
           </div>
@@ -597,16 +473,11 @@ export default function Accounts() {
             <div>
               <label className="mb-1.5 block text-xs font-medium text-muted-foreground">From Account</label>
               <div className="relative">
-                <select
-                  value={transfer.from_account_id}
-                  onChange={(e) => setTransfer((p) => ({ ...p, from_account_id: e.target.value }))}
-                  className="w-full appearance-none rounded-lg border border-border bg-muted px-3 py-2.5 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
-                >
+                <select value={transfer.from_account_id} onChange={(e) => setTransfer((p) => ({ ...p, from_account_id: e.target.value }))}
+                  className="w-full appearance-none rounded-lg border border-border bg-muted px-3 py-2.5 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary">
                   <option value="">Select source account</option>
                   {accounts.map((acc) => (
-                    <option key={acc.id} value={acc.id}>
-                      {acc.bank_name} — {acc.account_name} ({formatWithCurrency(acc.balance, acc.currency || "USD")})
-                    </option>
+                    <option key={acc.id} value={acc.id}>{acc.bank_name} — {acc.account_name} ({formatWithCurrency(acc.balance, acc.currency || "USD")})</option>
                   ))}
                 </select>
                 <div className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground">
@@ -615,20 +486,14 @@ export default function Accounts() {
               </div>
               {fromAcc && <p className="mt-1 text-[11px] text-muted-foreground">Available: {formatWithCurrency(fromAcc.balance, fromAcc.currency || "USD")}</p>}
             </div>
-
             <div>
               <label className="mb-1.5 block text-xs font-medium text-muted-foreground">To Account</label>
               <div className="relative">
-                <select
-                  value={transfer.to_account_id}
-                  onChange={(e) => setTransfer((p) => ({ ...p, to_account_id: e.target.value }))}
-                  className="w-full appearance-none rounded-lg border border-border bg-muted px-3 py-2.5 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
-                >
+                <select value={transfer.to_account_id} onChange={(e) => setTransfer((p) => ({ ...p, to_account_id: e.target.value }))}
+                  className="w-full appearance-none rounded-lg border border-border bg-muted px-3 py-2.5 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary">
                   <option value="">Select destination account</option>
                   {accounts.filter((a) => a.id !== transfer.from_account_id).map((acc) => (
-                    <option key={acc.id} value={acc.id}>
-                      {acc.bank_name} — {acc.account_name} ({formatWithCurrency(acc.balance, acc.currency || "USD")})
-                    </option>
+                    <option key={acc.id} value={acc.id}>{acc.bank_name} — {acc.account_name} ({formatWithCurrency(acc.balance, acc.currency || "USD")})</option>
                   ))}
                 </select>
                 <div className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground">
@@ -636,68 +501,29 @@ export default function Accounts() {
                 </div>
               </div>
             </div>
-
             <div>
               <label className="mb-1.5 block text-xs font-medium text-muted-foreground">Amount {fromAcc ? `(${fromAcc.currency || "USD"})` : ""}</label>
-              <input
-                type="number"
-                step="0.01"
-                value={transfer.amount}
-                onChange={(e) => setTransfer((p) => ({ ...p, amount: e.target.value }))}
-                placeholder="e.g. 500.00"
-                className="w-full rounded-lg border border-border bg-muted px-3 py-2.5 text-sm text-foreground placeholder:text-muted-foreground/50 focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
-              />
+              <input type="number" step="0.01" value={transfer.amount} onChange={(e) => setTransfer((p) => ({ ...p, amount: e.target.value }))} placeholder="e.g. 500.00"
+                className="w-full rounded-lg border border-border bg-muted px-3 py-2.5 text-sm text-foreground placeholder:text-muted-foreground/50 focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary" />
             </div>
-
             {fromAcc && toAcc && fromAcc.currency !== toAcc.currency && transferAmount > 0 && (
               <div className="rounded-lg border border-primary/30 bg-primary/5 px-3 py-2.5">
                 <p className="text-[11px] text-muted-foreground">Currency conversion</p>
-                <p className="text-sm font-semibold text-foreground">
-                  {formatWithCurrency(transferAmount, fromAcc.currency || "USD")} → {formatWithCurrency(convertedPreview, toAcc.currency || "USD")}
-                </p>
-                <p className="text-[11px] text-muted-foreground">
-                  Rate: 1 {fromAcc.currency} ≈ {((rates[toAcc.currency || "USD"] || 1) / (rates[fromAcc.currency || "USD"] || 1)).toFixed(4)} {toAcc.currency}
-                </p>
+                <p className="text-sm font-semibold text-foreground">{formatWithCurrency(transferAmount, fromAcc.currency || "USD")} {"->"} {formatWithCurrency(convertedPreview, toAcc.currency || "USD")}</p>
               </div>
             )}
-
-            {fromAcc && toAcc && fromAcc.currency === toAcc.currency && transferAmount > 0 && (
-              <div className="rounded-lg border border-border bg-muted/40 px-3 py-2.5">
-                <p className="text-[11px] text-muted-foreground">After transfer</p>
-                <div className="mt-1 flex justify-between text-xs">
-                  <div>
-                    <p className="text-muted-foreground">{fromAcc.account_name}</p>
-                    <p className="font-semibold text-destructive">{formatWithCurrency(fromAcc.balance - transferAmount, fromAcc.currency || "USD")}</p>
-                  </div>
-                  <div className="text-right">
-                    <p className="text-muted-foreground">{toAcc.account_name}</p>
-                    <p className="font-semibold text-primary">{formatWithCurrency(toAcc.balance + transferAmount, toAcc.currency || "USD")}</p>
-                  </div>
-                </div>
-              </div>
-            )}
-
             {fromAcc && transferAmount > fromAcc.balance && (
               <div className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2.5">
                 <p className="text-xs text-destructive">Insufficient balance. Available: {formatWithCurrency(fromAcc.balance, fromAcc.currency || "USD")}</p>
               </div>
             )}
-
             <div>
               <label className="mb-1.5 block text-xs font-medium text-muted-foreground">Note (optional)</label>
-              <input
-                value={transfer.note}
-                onChange={(e) => setTransfer((p) => ({ ...p, note: e.target.value }))}
-                placeholder="e.g. Rent payment"
-                className="w-full rounded-lg border border-border bg-muted px-3 py-2.5 text-sm text-foreground placeholder:text-muted-foreground/50 focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
-              />
+              <input value={transfer.note} onChange={(e) => setTransfer((p) => ({ ...p, note: e.target.value }))} placeholder="e.g. Rent payment"
+                className="w-full rounded-lg border border-border bg-muted px-3 py-2.5 text-sm text-foreground placeholder:text-muted-foreground/50 focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary" />
             </div>
-
-            <button
-              onClick={handleTransfer}
-              disabled={saving || !transfer.from_account_id || !transfer.to_account_id || !transfer.amount || (fromAcc ? transferAmount > fromAcc.balance : false)}
-              className="w-full rounded-lg bg-primary py-2.5 text-sm font-medium text-primary-foreground transition-all hover:brightness-110 active:scale-[0.98] disabled:opacity-50"
-            >
+            <button onClick={handleTransfer} disabled={saving || !transfer.from_account_id || !transfer.to_account_id || !transfer.amount || (fromAcc ? transferAmount > fromAcc.balance : false)}
+              className="w-full rounded-lg bg-primary py-2.5 text-sm font-medium text-primary-foreground transition-all hover:brightness-110 active:scale-[0.98] disabled:opacity-50">
               {saving ? "Transferring…" : "Confirm Transfer"}
             </button>
           </div>

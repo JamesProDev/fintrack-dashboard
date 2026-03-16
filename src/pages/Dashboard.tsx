@@ -4,7 +4,7 @@ import {
   Wallet, Landmark, TrendingUp, Bitcoin, ArrowLeftRight,
   Bell, Lock, RefreshCw, X, Plus, Unlock,
 } from "lucide-react";
-import { supabase } from "@/lib/supabase";
+import { supabase, getWorkspaceId } from "@/lib/supabase";
 import { getUserId, authFetch } from "@/lib/auth";
 import { formatDate } from "@/lib/format";
 import { toast } from "sonner";
@@ -135,8 +135,7 @@ function InputField({ label, type = "text", value, onChange, placeholder }: any)
     <div>
       <label className="mb-1.5 block text-xs font-medium text-muted-foreground">{label}</label>
       <input type={type} value={value} onChange={onChange} placeholder={placeholder}
-        className="w-full rounded-lg border border-border bg-muted px-3 py-2.5 text-sm text-foreground placeholder:text-muted-foreground/50 focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
-      />
+        className="w-full rounded-lg border border-border bg-muted px-3 py-2.5 text-sm text-foreground placeholder:text-muted-foreground/50 focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary" />
     </div>
   );
 }
@@ -144,23 +143,18 @@ function InputField({ label, type = "text", value, onChange, placeholder }: any)
 export default function Dashboard() {
   const navigate = useNavigate();
   const userId = getUserId();
+  const workspaceId = getWorkspaceId();
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [rates, setRates] = useState<Record<string, number>>({ USD: 1, EUR: 0.92, GBP: 0.79 });
-
-  // Modal state
   const [activeModal, setActiveModal] = useState<"account" | "savings" | "stock" | "crypto" | "transfer" | null>(null);
-
-  // Data
   const [checkingAccounts, setCheckingAccounts] = useState<any[]>([]);
   const [savingsAccounts, setSavingsAccounts] = useState<any[]>([]);
   const [stocks, setStocks] = useState<any[]>([]);
   const [crypto, setCrypto] = useState<any[]>([]);
   const [recentNotifications, setRecentNotifications] = useState<any[]>([]);
   const [recentTransfers, setRecentTransfers] = useState<any[]>([]);
-
-  // Form states
   const [accountForm, setAccountForm] = useState({ bank_name: "", account_name: "", balance: "", currency: "EUR", account_type: "checking", notes: "" });
   const [savingsForm, setSavingsForm] = useState({ bank_name: "", account_name: "", balance: "", interest_rate: "", currency: "EUR", notes: "", start_date: new Date().toISOString().split("T")[0], lock_period: "flexible", linked_account_id: "" });
   const [stockForm, setStockForm] = useState({ ticker: "", company_name: "", shares: "", avg_buy_price: "", currency: "USD" });
@@ -168,17 +162,17 @@ export default function Dashboard() {
   const [transferForm, setTransferForm] = useState({ from_account_id: "", to_account_id: "", amount: "", note: "" });
 
   const fetchAll = useCallback(async (silent = false) => {
-    if (!userId) { setLoading(false); return; }
+    if (!workspaceId) { setLoading(false); return; }
     if (!silent) setLoading(true);
     else setRefreshing(true);
 
     const [checkingRes, savingsRes, stocksRes, cryptoRes, notifsRes, transfersRes] = await Promise.all([
-      supabase.from("checking_accounts").select("*").eq("user_id", userId).eq("is_active", true),
-      supabase.from("savings_accounts").select("*").eq("user_id", userId).eq("matured", false),
-      supabase.from("stock_holdings").select("*").eq("user_id", userId).eq("is_active", true),
-      supabase.from("crypto_holdings").select("*").eq("user_id", userId).eq("is_active", true),
-      supabase.from("notifications").select("*").eq("user_id", userId).order("created_at", { ascending: false }).limit(5),
-      supabase.from("account_transfers").select(`*, from:from_account_id(account_name, bank_name), to:to_account_id(account_name, bank_name)`).eq("user_id", userId).order("transferred_at", { ascending: false }).limit(3),
+      supabase.from("checking_accounts").select("*").eq("workspace_id", workspaceId).eq("is_active", true),
+      supabase.from("savings_accounts").select("*").eq("workspace_id", workspaceId).eq("matured", false),
+      supabase.from("stock_holdings").select("*").eq("workspace_id", workspaceId).eq("is_active", true),
+      supabase.from("crypto_holdings").select("*").eq("workspace_id", workspaceId).eq("is_active", true),
+      supabase.from("notifications").select("*").eq("workspace_id", workspaceId).order("created_at", { ascending: false }).limit(5),
+      supabase.from("account_transfers").select(`*, from:from_account_id(account_name, bank_name), to:to_account_id(account_name, bank_name)`).eq("workspace_id", workspaceId).order("transferred_at", { ascending: false }).limit(3),
     ]);
 
     setCheckingAccounts(checkingRes.data || []);
@@ -214,14 +208,13 @@ export default function Dashboard() {
 
     if (!silent) setLoading(false);
     else setRefreshing(false);
-  }, [userId]);
+  }, [workspaceId]);
 
   useEffect(() => {
     fetchAll();
     fetchExchangeRates().then(setRates);
   }, [fetchAll]);
 
-  // Totals
   const checkingTotal = checkingAccounts.reduce((sum, acc) => sum + acc.balance / (rates[acc.currency || "USD"] || 1), 0);
   const savingsTotal = savingsAccounts.reduce((sum, acc) => sum + acc.balance / (rates[acc.currency || "USD"] || 1), 0);
   const stocksValue = stocks.reduce((sum, s) => sum + (s.current_price || s.avg_buy_price) * s.shares, 0);
@@ -235,6 +228,7 @@ export default function Dashboard() {
   const netWorth = checkingTotal + savingsTotal + stocksValue + cryptoValue;
   const dailySavingsInterest = savingsAccounts.filter((a) => a.lock_period === "flexible").reduce((sum, a) => sum + (a.balance * (a.interest_rate / 100) / 365) / (rates[a.currency || "USD"] || 1), 0);
   const upcomingExpirations = savingsAccounts.filter((a) => a.lock_end_date && getDaysRemaining(a.lock_end_date) > 0 && getDaysRemaining(a.lock_end_date) <= 30).sort((a, b) => getDaysRemaining(a.lock_end_date) - getDaysRemaining(b.lock_end_date));
+
   const donutSegments = [
     { label: "Checking", value: checkingTotal, color: "#6366f1" },
     { label: "Savings", value: savingsTotal, color: "#10b981" },
@@ -242,7 +236,6 @@ export default function Dashboard() {
     { label: "Crypto", value: cryptoValue, color: "#f97316" },
   ].filter((s) => s.value > 0);
 
-  // Transfer preview
   const fromAcc = checkingAccounts.find((a) => a.id === transferForm.from_account_id);
   const toAcc = checkingAccounts.find((a) => a.id === transferForm.to_account_id);
   const transferAmount = parseFloat(transferForm.amount) || 0;
@@ -253,25 +246,20 @@ export default function Dashboard() {
     convertedPreview = parseFloat((transferAmount * (toRate / fromRate)).toFixed(2));
   }
 
-  // Savings linked account
   const linkedSavingsAcc = checkingAccounts.find((a) => a.id === savingsForm.linked_account_id);
   const savingsLockEndPreview = savingsForm.lock_period !== "flexible"
     ? calculateLockEndDate(savingsForm.start_date, savingsForm.lock_period)
     : null;
 
-  // Handlers
   const handleAddAccount = async () => {
-    if (!userId) return;
+    if (!userId || !workspaceId) return;
     if (!accountForm.bank_name || !accountForm.account_name) { toast.error("Please fill in bank name and account name"); return; }
     setSaving(true);
     const { error } = await supabase.from("checking_accounts").insert({
-      user_id: userId,
-      bank_name: accountForm.bank_name,
-      account_name: accountForm.account_name,
-      balance: parseFloat(accountForm.balance) || 0,
-      currency: accountForm.currency,
-      account_type: accountForm.account_type,
-      notes: accountForm.notes || null,
+      user_id: userId, workspace_id: workspaceId,
+      bank_name: accountForm.bank_name, account_name: accountForm.account_name,
+      balance: parseFloat(accountForm.balance) || 0, currency: accountForm.currency,
+      account_type: accountForm.account_type, notes: accountForm.notes || null,
     });
     if (error) { toast.error("Failed: " + error.message); setSaving(false); return; }
     notify.checkingAdded(accountForm.bank_name, accountForm.account_name, parseFloat(accountForm.balance) || 0);
@@ -283,7 +271,7 @@ export default function Dashboard() {
   };
 
   const handleAddSavings = async () => {
-    if (!userId) return;
+    if (!userId || !workspaceId) return;
     if (!savingsForm.bank_name || !savingsForm.account_name) { toast.error("Fill in bank name and account name"); return; }
     if (!savingsForm.linked_account_id) { toast.error("Select a linked checking account"); return; }
     const amount = parseFloat(savingsForm.balance) || 0;
@@ -292,24 +280,18 @@ export default function Dashboard() {
     setSaving(true);
     const lockEndDate = calculateLockEndDate(savingsForm.start_date, savingsForm.lock_period);
     const { error } = await supabase.from("savings_accounts").insert({
-      user_id: userId,
-      bank_name: savingsForm.bank_name,
-      account_name: savingsForm.account_name,
-      balance: amount,
-      original_balance: amount,
+      user_id: userId, workspace_id: workspaceId,
+      bank_name: savingsForm.bank_name, account_name: savingsForm.account_name,
+      balance: amount, original_balance: amount,
       interest_rate: parseFloat(savingsForm.interest_rate) || 0,
-      currency: savingsForm.currency,
-      notes: savingsForm.notes || null,
-      start_date: savingsForm.start_date,
-      lock_period: savingsForm.lock_period,
-      lock_end_date: lockEndDate,
-      is_locked: savingsForm.lock_period !== "flexible",
-      linked_account_id: savingsForm.linked_account_id,
-      matured: false,
+      currency: savingsForm.currency, notes: savingsForm.notes || null,
+      start_date: savingsForm.start_date, lock_period: savingsForm.lock_period,
+      lock_end_date: lockEndDate, is_locked: savingsForm.lock_period !== "flexible",
+      linked_account_id: savingsForm.linked_account_id, matured: false,
     });
     if (error) { toast.error("Failed: " + error.message); setSaving(false); return; }
     await supabase.from("checking_accounts").update({ balance: parseFloat((linkedSavingsAcc.balance - amount).toFixed(2)) }).eq("id", linkedSavingsAcc.id);
-    await supabase.from("notifications").insert({ user_id: userId, title: "Savings Account Created", message: `${savingsForm.account_name} created with ${formatWithCurrency(amount, savingsForm.currency)}.`, type: "info", is_read: false });
+    await supabase.from("notifications").insert({ user_id: userId, workspace_id: workspaceId, title: "Savings Account Created", message: `${savingsForm.account_name} created with ${formatWithCurrency(amount, savingsForm.currency)}.`, type: "info", is_read: false });
     toast.success("Savings account created!");
     setActiveModal(null);
     setSavingsForm({ bank_name: "", account_name: "", balance: "", interest_rate: "", currency: "EUR", notes: "", start_date: new Date().toISOString().split("T")[0], lock_period: "flexible", linked_account_id: "" });
@@ -318,17 +300,14 @@ export default function Dashboard() {
   };
 
   const handleAddStock = async () => {
-    if (!userId) return;
+    if (!userId || !workspaceId) return;
     if (!stockForm.ticker) { toast.error("Enter a ticker symbol"); return; }
     setSaving(true);
     const { error } = await supabase.from("stock_holdings").insert({
-      user_id: userId,
-      ticker: stockForm.ticker.toUpperCase(),
-      company_name: stockForm.company_name,
-      shares: parseFloat(stockForm.shares) || 0,
-      avg_buy_price: parseFloat(stockForm.avg_buy_price) || 0,
-      currency: stockForm.currency,
-      is_active: true,
+      user_id: userId, workspace_id: workspaceId,
+      ticker: stockForm.ticker.toUpperCase(), company_name: stockForm.company_name,
+      shares: parseFloat(stockForm.shares) || 0, avg_buy_price: parseFloat(stockForm.avg_buy_price) || 0,
+      currency: stockForm.currency, is_active: true,
     });
     if (error) { toast.error("Failed: " + error.message); setSaving(false); return; }
     notify.stockAdded(stockForm.ticker.toUpperCase(), parseFloat(stockForm.shares) || 0);
@@ -340,17 +319,14 @@ export default function Dashboard() {
   };
 
   const handleAddCrypto = async () => {
-    if (!userId) return;
+    if (!userId || !workspaceId) return;
     if (!cryptoForm.coin_id || !cryptoForm.symbol) { toast.error("Enter coin ID and symbol"); return; }
     setSaving(true);
     const { error } = await supabase.from("crypto_holdings").insert({
-      user_id: userId,
-      coin_id: cryptoForm.coin_id.toLowerCase(),
-      symbol: cryptoForm.symbol.toUpperCase(),
-      coin_name: cryptoForm.coin_name,
-      amount: parseFloat(cryptoForm.amount) || 0,
-      avg_buy_price: parseFloat(cryptoForm.avg_buy_price) || 0,
-      is_active: true,
+      user_id: userId, workspace_id: workspaceId,
+      coin_id: cryptoForm.coin_id.toLowerCase(), symbol: cryptoForm.symbol.toUpperCase(),
+      coin_name: cryptoForm.coin_name, amount: parseFloat(cryptoForm.amount) || 0,
+      avg_buy_price: parseFloat(cryptoForm.avg_buy_price) || 0, is_active: true,
     });
     if (error) { toast.error("Failed: " + error.message); setSaving(false); return; }
     notify.cryptoAdded(cryptoForm.symbol.toUpperCase(), parseFloat(cryptoForm.amount) || 0);
@@ -362,7 +338,7 @@ export default function Dashboard() {
   };
 
   const handleTransfer = async () => {
-    if (!userId) return;
+    if (!userId || !workspaceId) return;
     if (!transferForm.from_account_id || !transferForm.to_account_id) { toast.error("Select both accounts"); return; }
     if (transferForm.from_account_id === transferForm.to_account_id) { toast.error("Cannot transfer to same account"); return; }
     if (!transferAmount || transferAmount <= 0) { toast.error("Enter a valid amount"); return; }
@@ -381,15 +357,11 @@ export default function Dashboard() {
     await supabase.from("checking_accounts").update({ balance: newFrom }).eq("id", fromAcc.id);
     await supabase.from("checking_accounts").update({ balance: newTo }).eq("id", toAcc!.id);
     await supabase.from("account_transfers").insert({
-      user_id: userId,
-      from_account_id: fromAcc.id,
-      to_account_id: toAcc!.id,
-      amount: transferAmount,
-      from_currency: fromAcc.currency || "USD",
-      to_currency: toAcc!.currency || "USD",
-      exchange_rate: rate,
-      converted_amount: converted,
-      note: transferForm.note || null,
+      user_id: userId, workspace_id: workspaceId,
+      from_account_id: fromAcc.id, to_account_id: toAcc!.id,
+      amount: transferAmount, from_currency: fromAcc.currency || "USD",
+      to_currency: toAcc!.currency || "USD", exchange_rate: rate,
+      converted_amount: converted, note: transferForm.note || null,
       transferred_at: new Date().toISOString(),
     });
     toast.success(`Transferred ${formatWithCurrency(transferAmount, fromAcc.currency || "USD")} to ${toAcc!.account_name}`);
@@ -410,16 +382,12 @@ export default function Dashboard() {
         <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
           {[1, 2, 3, 4].map((i) => <div key={i} className="h-28 animate-pulse rounded-lg bg-muted" />)}
         </div>
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-          {[1, 2].map((i) => <div key={i} className="h-48 animate-pulse rounded-lg bg-muted" />)}
-        </div>
       </div>
     );
   }
 
   return (
     <div className="space-y-6">
-      {/* Header */}
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-xl font-semibold tracking-tight text-foreground">Dashboard</h1>
@@ -615,7 +583,7 @@ export default function Dashboard() {
                 <div key={t.id} className="rounded-lg bg-muted/40 px-3 py-2">
                   <div className="flex items-center gap-1.5">
                     <ArrowLeftRight className="h-3 w-3 text-muted-foreground shrink-0" />
-                    <p className="text-xs text-foreground truncate">{t.from?.account_name} → {t.to?.account_name}</p>
+                    <p className="text-xs text-foreground truncate">{t.from?.account_name} {"->"} {t.to?.account_name}</p>
                   </div>
                   <div className="mt-0.5 flex items-center justify-between">
                     <p className="text-[11px] text-muted-foreground">{formatDate(t.transferred_at)}</p>
@@ -662,11 +630,8 @@ export default function Dashboard() {
             { label: "Transfer", icon: ArrowLeftRight, modal: "transfer" as const, color: "bg-muted text-foreground hover:bg-accent" },
             { label: "Notifications", icon: Bell, modal: null as any, color: "bg-muted text-foreground hover:bg-accent", nav: "/notifications" },
           ].map((action) => (
-            <button
-              key={action.label}
-              onClick={() => action.modal ? setActiveModal(action.modal) : navigate(action.nav!)}
-              className={`flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-medium transition-colors ${action.color}`}
-            >
+            <button key={action.label} onClick={() => action.modal ? setActiveModal(action.modal) : navigate(action.nav!)}
+              className={`flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-medium transition-colors ${action.color}`}>
               <action.icon className="h-3.5 w-3.5" />
               {action.label}
             </button>
@@ -819,7 +784,7 @@ export default function Dashboard() {
             {fromAcc && toAcc && fromAcc.currency !== toAcc.currency && transferAmount > 0 && (
               <div className="rounded-lg border border-primary/30 bg-primary/5 px-3 py-2.5">
                 <p className="text-[11px] text-muted-foreground">Currency conversion</p>
-                <p className="text-sm font-semibold text-foreground">{formatWithCurrency(transferAmount, fromAcc.currency)} → {formatWithCurrency(convertedPreview, toAcc.currency)}</p>
+                <p className="text-sm font-semibold text-foreground">{formatWithCurrency(transferAmount, fromAcc.currency)} {"->"} {formatWithCurrency(convertedPreview, toAcc.currency)}</p>
               </div>
             )}
             {fromAcc && transferAmount > 0 && transferAmount > fromAcc.balance && (

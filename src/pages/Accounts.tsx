@@ -61,7 +61,6 @@ export default function Accounts() {
   const [sendModal, setSendModal] = useState(false);
   const [detailModal, setDetailModal] = useState<CheckingAccount | null>(null);
   const [newBalance, setNewBalance] = useState("");
-  const [newBankName, setNewBankName] = useState("");
   const [newAccountName, setNewAccountName] = useState("");
   const [balanceNote, setBalanceNote] = useState("");
   const [saving, setSaving] = useState(false);
@@ -177,12 +176,9 @@ export default function Accounts() {
     const newBal = parseFloat(newBalance);
     const oldBal = editModal.balance;
     const balanceChanged = newBalance !== "" && newBal !== oldBal;
-    const nameChanged =
-      newBankName !== editModal.bank_name ||
-      newAccountName !== editModal.account_name;
+    const nameChanged = newAccountName !== editModal.account_name;
 
     const updates: Record<string, string | number> = {};
-    if (newBankName.trim()) updates.bank_name = newBankName.trim();
     if (newAccountName.trim()) updates.account_name = newAccountName.trim();
     if (newBalance !== "") updates.balance = newBal;
 
@@ -220,7 +216,6 @@ export default function Accounts() {
     setSaving(false);
     setEditModal(null);
     setNewBalance("");
-    setNewBankName("");
     setNewAccountName("");
     setBalanceNote("");
   };
@@ -564,13 +559,11 @@ export default function Accounts() {
                   </p>
                 )}
               </div>
-
               <div className="mt-4 flex gap-2">
                 <button
                   onClick={() => {
                     setEditModal(acc);
                     setNewBalance(acc.balance.toString());
-                    setNewBankName(acc.bank_name);
                     setNewAccountName(acc.account_name);
                   }}
                   className="flex flex-1 items-center justify-center gap-1.5 rounded-md bg-muted py-2 text-xs font-medium text-foreground transition-colors hover:bg-accent"
@@ -638,8 +631,10 @@ export default function Accounts() {
                     value: formatDate(detailModal.created_at),
                   },
                   {
-                    label: "Account Type",
-                    value: detailModal.account_type || "checking",
+                    label: "Last Updated",
+                    value: detailModal.updated_at
+                      ? formatDate(detailModal.updated_at)
+                      : "—",
                   },
                 ] as DetailItem[]
               ).map((item) => (
@@ -672,7 +667,6 @@ export default function Accounts() {
                   setDetailModal(null);
                   setEditModal(detailModal);
                   setNewBalance(detailModal.balance.toString());
-                  setNewBankName(detailModal.bank_name);
                   setNewAccountName(detailModal.account_name);
                 }}
                 className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-muted py-2.5 text-xs font-medium text-foreground transition-colors hover:bg-accent"
@@ -1045,7 +1039,6 @@ export default function Accounts() {
           onClose={() => {
             setEditModal(null);
             setNewBalance("");
-            setNewBankName("");
             setNewAccountName("");
             setBalanceNote("");
           }}
@@ -1063,17 +1056,11 @@ export default function Accounts() {
                 )}
               </p>
             </div>
-            <div>
-              <label className="mb-1.5 block text-xs font-medium text-muted-foreground">
-                Bank Name
-              </label>
-              <input
-                type="text"
-                value={newBankName}
-                onChange={(e) => setNewBankName(e.target.value)}
-                placeholder="e.g. Deutsche Bank"
-                className="w-full rounded-lg border border-border bg-muted px-3 py-2.5 text-sm text-foreground placeholder:text-muted-foreground/50 focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
-              />
+            <div className="rounded-lg border border-border bg-muted/40 px-3 py-2.5">
+              <p className="text-[11px] text-muted-foreground">Bank Name</p>
+              <p className="mt-0.5 text-sm font-semibold text-foreground">
+                {editModal.bank_name}
+              </p>
             </div>
             <div>
               <label className="mb-1.5 block text-xs font-medium text-muted-foreground">

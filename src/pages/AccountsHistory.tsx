@@ -2,12 +2,19 @@ import { useState, useEffect, useCallback } from "react";
 import { Download, FileText, Search } from "lucide-react";
 import { supabase, getWorkspaceId } from "@/lib/supabase";
 import { formatDate } from "@/lib/format";
+import { useRealtimeSync } from "@/hooks/useRealtimeSync";
 import { toast } from "sonner";
 
 const CURRENCY_SYMBOLS: Record<string, string> = {
-  USD: "$", EUR: "€", GBP: "£",
-  CHF: "CHF ", AED: "AED ", SAR: "SAR ",
-  JPY: "¥", CAD: "CA$", AUD: "A$",
+  USD: "$",
+  EUR: "€",
+  GBP: "£",
+  CHF: "CHF ",
+  AED: "AED ",
+  SAR: "SAR ",
+  JPY: "¥",
+  CAD: "CA$",
+  AUD: "A$",
 };
 
 function formatWithCurrency(amount: number, currency: string): string {
@@ -22,7 +29,9 @@ function StatusBadge({ status }: { status: string }) {
     declined: "bg-destructive/10 text-destructive",
   };
   return (
-    <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium capitalize ${styles[status] || "bg-muted text-muted-foreground"}`}>
+    <span
+      className={`rounded-full px-2 py-0.5 text-[11px] font-medium capitalize ${styles[status] || "bg-muted text-muted-foreground"}`}
+    >
       {status}
     </span>
   );
@@ -52,6 +61,31 @@ interface SendRow {
   sent_at: string;
 }
 
+interface RawHistoryRow {
+  id: string;
+  old_balance: number;
+  new_balance: number;
+  change_reason: string | null;
+  recorded_at: string;
+  checking_accounts: {
+    account_name: string;
+    bank_name: string;
+    currency: string;
+  } | null;
+}
+
+interface RawSendRow {
+  id: string;
+  recipient_name: string;
+  recipient_bank: string;
+  amount: number;
+  currency: string;
+  note: string | null;
+  status: string;
+  sent_at: string;
+  from: { account_name: string; bank_name: string } | null;
+}
+
 export default function AccountsHistory() {
   const [history, setHistory] = useState<HistoryRow[]>([]);
   const [sends, setSends] = useState<SendRow[]>([]);
@@ -61,14 +95,25 @@ export default function AccountsHistory() {
   const workspaceId = getWorkspaceId();
 
   const fetchHistory = useCallback(async () => {
-    if (!workspaceId) { setLoading(false); return; }
+    if (!workspaceId) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
+
+    const userRes = await supabase
+      .from("checking_accounts")
+      .select("user_id")
+      .eq("workspace_id", workspaceId)
+      .limit(1);
+
+    const userId = userRes.data?.[0]?.user_id || "";
 
     const [historyRes, sendsRes] = await Promise.all([
       supabase
         .from("checking_history")
         .select("*, checking_accounts(account_name, bank_name, currency)")
-        .eq("user_id", (await supabase.from("checking_accounts").select("user_id").eq("workspace_id", workspaceId).limit(1)).data?.[0]?.user_id || "")
+        .eq("user_id", userId)
         .order("recorded_at", { ascending: false }),
       supabase
         .from("account_sends")
@@ -79,7 +124,7 @@ export default function AccountsHistory() {
 
     if (!historyRes.error) {
       setHistory(
-        (historyRes.data || []).map((h: any) => ({
+        ((historyRes.data as RawHistoryRow[]) || []).map((h) => ({
           id: h.id,
           account_name: h.checking_accounts?.account_name || "—",
           bank_name: h.checking_accounts?.bank_name || "—",
@@ -88,13 +133,13 @@ export default function AccountsHistory() {
           change_reason: h.change_reason || "Manual update",
           recorded_at: h.recorded_at,
           currency: h.checking_accounts?.currency || "USD",
-        }))
+        })),
       );
     }
 
     if (!sendsRes.error) {
       setSends(
-        (sendsRes.data || []).map((s: any) => ({
+        ((sendsRes.data as RawSendRow[]) || []).map((s) => ({
           id: s.id,
           from_account_name: s.from?.account_name || "—",
           from_bank_name: s.from?.bank_name || "—",
@@ -105,12 +150,18 @@ export default function AccountsHistory() {
           note: s.note || "—",
           status: s.status,
           sent_at: s.sent_at,
-        }))
+        })),
       );
     }
 
     setLoading(false);
   }, [workspaceId]);
+
+  useRealtimeSync(
+    useCallback(() => {
+      fetchHistory();
+    }, [fetchHistory]),
+  );
 
   useEffect(() => {
     fetchHistory();
@@ -121,7 +172,7 @@ export default function AccountsHistory() {
       !search ||
       h.account_name.toLowerCase().includes(search.toLowerCase()) ||
       h.bank_name.toLowerCase().includes(search.toLowerCase()) ||
-      h.change_reason.toLowerCase().includes(search.toLowerCase())
+      h.change_reason.toLowerCase().includes(search.toLowerCase()),
   );
 
   const filteredSends = sends.filter(
@@ -130,18 +181,33 @@ export default function AccountsHistory() {
       s.recipient_name.toLowerCase().includes(sendSearch.toLowerCase()) ||
       s.recipient_bank.toLowerCase().includes(sendSearch.toLowerCase()) ||
       s.from_account_name.toLowerCase().includes(sendSearch.toLowerCase()) ||
-      s.status.toLowerCase().includes(sendSearch.toLowerCase())
+      s.status.toLowerCase().includes(sendSearch.toLowerCase()),
   );
 
   const downloadHistoryCSV = () => {
-    const headers = ["Account", "Bank", "Date", "Previous Balance", "New Balance", "Change", "Currency", "Reason"];
+    const headers = [
+      "Account",
+      "Bank",
+      "Date",
+      "Previous Balance",
+      "New Balance",
+      "Change",
+      "Currency",
+      "Reason",
+    ];
     const rows = filteredHistory.map((h) => [
-      h.account_name, h.bank_name,
+      h.account_name,
+      h.bank_name,
       new Date(h.recorded_at).toLocaleDateString("en-US"),
-      h.old_balance.toFixed(2), h.new_balance.toFixed(2),
-      (h.new_balance - h.old_balance).toFixed(2), h.currency, h.change_reason,
+      h.old_balance.toFixed(2),
+      h.new_balance.toFixed(2),
+      (h.new_balance - h.old_balance).toFixed(2),
+      h.currency,
+      h.change_reason,
     ]);
-    const csv = [headers, ...rows].map((r) => r.map((c) => `"${c}"`).join(",")).join("\n");
+    const csv = [headers, ...rows]
+      .map((r) => r.map((c) => `"${c}"`).join(","))
+      .join("\n");
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
@@ -153,13 +219,31 @@ export default function AccountsHistory() {
   };
 
   const downloadSendsCSV = () => {
-    const headers = ["From Account", "From Bank", "Recipient", "Recipient Bank", "Amount", "Currency", "Note", "Status", "Date"];
+    const headers = [
+      "From Account",
+      "From Bank",
+      "Recipient",
+      "Recipient Bank",
+      "Amount",
+      "Currency",
+      "Note",
+      "Status",
+      "Date",
+    ];
     const rows = filteredSends.map((s) => [
-      s.from_account_name, s.from_bank_name, s.recipient_name, s.recipient_bank,
-      s.amount.toFixed(2), s.currency, s.note, s.status,
+      s.from_account_name,
+      s.from_bank_name,
+      s.recipient_name,
+      s.recipient_bank,
+      s.amount.toFixed(2),
+      s.currency,
+      s.note,
+      s.status,
       new Date(s.sent_at).toLocaleDateString("en-US"),
     ]);
-    const csv = [headers, ...rows].map((r) => r.map((c) => `"${c}"`).join(",")).join("\n");
+    const csv = [headers, ...rows]
+      .map((r) => r.map((c) => `"${c}"`).join(","))
+      .join("\n");
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
@@ -173,10 +257,11 @@ export default function AccountsHistory() {
   const downloadHistoryPDF = () => {
     const printWindow = window.open("", "_blank");
     if (!printWindow) return;
-    const rows = filteredHistory.map((h) => {
-      const change = h.new_balance - h.old_balance;
-      const isPositive = change >= 0;
-      return `<tr>
+    const rows = filteredHistory
+      .map((h) => {
+        const change = h.new_balance - h.old_balance;
+        const isPositive = change >= 0;
+        return `<tr>
         <td>${h.account_name}</td><td>${h.bank_name}</td>
         <td>${new Date(h.recorded_at).toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" })}</td>
         <td>${formatWithCurrency(h.old_balance, h.currency)}</td>
@@ -184,8 +269,10 @@ export default function AccountsHistory() {
         <td style="color:${isPositive ? "#10b981" : "#ef4444"};font-weight:600">${isPositive ? "+" : ""}${formatWithCurrency(Math.abs(change), h.currency)}</td>
         <td>${h.change_reason}</td>
       </tr>`;
-    }).join("");
-    printWindow.document.write(`<!DOCTYPE html><html><head><title>FinTrack - Balance History</title>
+      })
+      .join("");
+    printWindow.document
+      .write(`<!DOCTYPE html><html><head><title>FinTrack - Balance History</title>
     <style>*{margin:0;padding:0;box-sizing:border-box}body{font-family:-apple-system,sans-serif;background:#fff;color:#1a1a2e;padding:40px}
     .header{display:flex;align-items:center;justify-content:space-between;margin-bottom:32px;padding-bottom:20px;border-bottom:2px solid #10b981}
     .logo{display:flex;align-items:center;gap:10px}.logo-icon{width:36px;height:36px;background:#10b981;border-radius:8px;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;font-size:16px}
@@ -219,16 +306,25 @@ export default function AccountsHistory() {
   const downloadSendsPDF = () => {
     const printWindow = window.open("", "_blank");
     if (!printWindow) return;
-    const statusColors: Record<string, string> = { pending: "#f59e0b", sent: "#10b981", declined: "#ef4444" };
-    const rows = filteredSends.map((s) => `<tr>
+    const statusColors: Record<string, string> = {
+      pending: "#f59e0b",
+      sent: "#10b981",
+      declined: "#ef4444",
+    };
+    const rows = filteredSends
+      .map(
+        (s) => `<tr>
       <td>${s.from_account_name}<br/><span style="color:#64748b;font-size:11px">${s.from_bank_name}</span></td>
       <td>${s.recipient_name}</td><td>${s.recipient_bank}</td>
       <td style="color:#ef4444;font-weight:600">-${formatWithCurrency(s.amount, s.currency)}</td>
       <td>${s.note}</td>
       <td><span style="background:${statusColors[s.status]}20;color:${statusColors[s.status]};padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600;text-transform:capitalize">${s.status}</span></td>
       <td>${new Date(s.sent_at).toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" })}</td>
-    </tr>`).join("");
-    printWindow.document.write(`<!DOCTYPE html><html><head><title>FinTrack - Send History</title>
+    </tr>`,
+      )
+      .join("");
+    printWindow.document
+      .write(`<!DOCTYPE html><html><head><title>FinTrack - Send History</title>
     <style>*{margin:0;padding:0;box-sizing:border-box}body{font-family:-apple-system,sans-serif;background:#fff;color:#1a1a2e;padding:40px}
     .header{display:flex;align-items:center;justify-content:space-between;margin-bottom:32px;padding-bottom:20px;border-bottom:2px solid #10b981}
     .logo{display:flex;align-items:center;gap:10px}.logo-icon{width:36px;height:36px;background:#10b981;border-radius:8px;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;font-size:16px}
@@ -264,42 +360,77 @@ export default function AccountsHistory() {
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-xl font-semibold tracking-tight text-foreground">Balance & Send History</h1>
-          <p className="mt-1 text-xs text-muted-foreground">{filteredHistory.length} balance changes · {filteredSends.length} sends</p>
+          <h1 className="text-xl font-semibold tracking-tight text-foreground">
+            Balance & Send History
+          </h1>
+          <p className="mt-1 text-xs text-muted-foreground">
+            {filteredHistory.length} balance changes · {filteredSends.length}{" "}
+            sends
+          </p>
         </div>
       </div>
 
-      {/* Balance History */}
       <div className="rounded-lg bg-card p-5 shadow-stroke">
         <div className="mb-4 flex items-center justify-between">
-          <h3 className="text-sm font-medium text-foreground">Balance History</h3>
+          <h3 className="text-sm font-medium text-foreground">
+            Balance History
+          </h3>
           <div className="flex items-center gap-2">
             <div className="relative">
               <Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-              <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search..."
-                className="rounded-md bg-muted py-1.5 pl-9 pr-3 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary" />
+              <input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search..."
+                className="rounded-md bg-muted py-1.5 pl-9 pr-3 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary"
+              />
             </div>
-            <button onClick={downloadHistoryCSV} disabled={filteredHistory.length === 0}
-              className="flex items-center gap-1.5 rounded-lg bg-muted px-3 py-2 text-xs font-medium text-foreground transition-colors hover:bg-accent disabled:opacity-40">
+            <button
+              onClick={downloadHistoryCSV}
+              disabled={filteredHistory.length === 0}
+              className="flex items-center gap-1.5 rounded-lg bg-muted px-3 py-2 text-xs font-medium text-foreground transition-colors hover:bg-accent disabled:opacity-40"
+            >
               <Download className="h-3.5 w-3.5" /> CSV
             </button>
-            <button onClick={downloadHistoryPDF} disabled={filteredHistory.length === 0}
-              className="flex items-center gap-1.5 rounded-lg bg-muted px-3 py-2 text-xs font-medium text-foreground transition-colors hover:bg-accent disabled:opacity-40">
+            <button
+              onClick={downloadHistoryPDF}
+              disabled={filteredHistory.length === 0}
+              className="flex items-center gap-1.5 rounded-lg bg-muted px-3 py-2 text-xs font-medium text-foreground transition-colors hover:bg-accent disabled:opacity-40"
+            >
               <FileText className="h-3.5 w-3.5" /> PDF
             </button>
           </div>
         </div>
         {loading ? (
-          <div className="space-y-2">{[1, 2, 3].map((i) => <div key={i} className="h-10 animate-pulse rounded bg-muted" />)}</div>
+          <div className="space-y-2">
+            {[1, 2, 3].map((i) => (
+              <div key={i} className="h-10 animate-pulse rounded bg-muted" />
+            ))}
+          </div>
         ) : filteredHistory.length === 0 ? (
-          <p className="py-8 text-center text-sm text-muted-foreground">No balance history yet</p>
+          <p className="py-8 text-center text-sm text-muted-foreground">
+            No balance history yet
+          </p>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left">
               <thead>
                 <tr className="border-b border-border">
-                  {["Account", "Bank", "Date", "Previous Balance", "New Balance", "Change", "Reason"].map((h) => (
-                    <th key={h} className="pb-2 pr-4 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">{h}</th>
+                  {[
+                    "Account",
+                    "Bank",
+                    "Date",
+                    "Previous Balance",
+                    "New Balance",
+                    "Change",
+                    "Reason",
+                  ].map((h) => (
+                    <th
+                      key={h}
+                      className="pb-2 pr-4 text-[11px] font-medium uppercase tracking-wider text-muted-foreground"
+                    >
+                      {h}
+                    </th>
                   ))}
                 </tr>
               </thead>
@@ -308,16 +439,34 @@ export default function AccountsHistory() {
                   const change = h.new_balance - h.old_balance;
                   const isPositive = change >= 0;
                   return (
-                    <tr key={h.id} className="border-b border-border/50 transition-colors hover:bg-accent/30">
-                      <td className="py-2.5 pr-4 text-xs font-medium text-foreground">{h.account_name}</td>
-                      <td className="py-2.5 pr-4 text-xs text-muted-foreground">{h.bank_name}</td>
-                      <td className="py-2.5 pr-4 text-xs text-muted-foreground">{formatDate(h.recorded_at)}</td>
-                      <td className="py-2.5 pr-4 text-xs text-foreground">{formatWithCurrency(h.old_balance, h.currency)}</td>
-                      <td className="py-2.5 pr-4 text-xs text-foreground">{formatWithCurrency(h.new_balance, h.currency)}</td>
-                      <td className={`py-2.5 pr-4 text-xs font-medium ${isPositive ? "text-primary" : "text-destructive"}`}>
-                        {isPositive ? "+" : ""}{formatWithCurrency(Math.abs(change), h.currency)}
+                    <tr
+                      key={h.id}
+                      className="border-b border-border/50 transition-colors hover:bg-accent/30"
+                    >
+                      <td className="py-2.5 pr-4 text-xs font-medium text-foreground">
+                        {h.account_name}
                       </td>
-                      <td className="py-2.5 pr-4 text-xs text-muted-foreground">{h.change_reason}</td>
+                      <td className="py-2.5 pr-4 text-xs text-muted-foreground">
+                        {h.bank_name}
+                      </td>
+                      <td className="py-2.5 pr-4 text-xs text-muted-foreground">
+                        {formatDate(h.recorded_at)}
+                      </td>
+                      <td className="py-2.5 pr-4 text-xs text-foreground">
+                        {formatWithCurrency(h.old_balance, h.currency)}
+                      </td>
+                      <td className="py-2.5 pr-4 text-xs text-foreground">
+                        {formatWithCurrency(h.new_balance, h.currency)}
+                      </td>
+                      <td
+                        className={`py-2.5 pr-4 text-xs font-medium ${isPositive ? "text-primary" : "text-destructive"}`}
+                      >
+                        {isPositive ? "+" : ""}
+                        {formatWithCurrency(Math.abs(change), h.currency)}
+                      </td>
+                      <td className="py-2.5 pr-4 text-xs text-muted-foreground">
+                        {h.change_reason}
+                      </td>
                     </tr>
                   );
                 })}
@@ -327,53 +476,98 @@ export default function AccountsHistory() {
         )}
       </div>
 
-      {/* Send History */}
       <div className="rounded-lg bg-card p-5 shadow-stroke">
         <div className="mb-4 flex items-center justify-between">
           <h3 className="text-sm font-medium text-foreground">Send History</h3>
           <div className="flex items-center gap-2">
             <div className="relative">
               <Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-              <input value={sendSearch} onChange={(e) => setSendSearch(e.target.value)} placeholder="Search..."
-                className="rounded-md bg-muted py-1.5 pl-9 pr-3 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary" />
+              <input
+                value={sendSearch}
+                onChange={(e) => setSendSearch(e.target.value)}
+                placeholder="Search..."
+                className="rounded-md bg-muted py-1.5 pl-9 pr-3 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary"
+              />
             </div>
-            <button onClick={downloadSendsCSV} disabled={filteredSends.length === 0}
-              className="flex items-center gap-1.5 rounded-lg bg-muted px-3 py-2 text-xs font-medium text-foreground transition-colors hover:bg-accent disabled:opacity-40">
+            <button
+              onClick={downloadSendsCSV}
+              disabled={filteredSends.length === 0}
+              className="flex items-center gap-1.5 rounded-lg bg-muted px-3 py-2 text-xs font-medium text-foreground transition-colors hover:bg-accent disabled:opacity-40"
+            >
               <Download className="h-3.5 w-3.5" /> CSV
             </button>
-            <button onClick={downloadSendsPDF} disabled={filteredSends.length === 0}
-              className="flex items-center gap-1.5 rounded-lg bg-muted px-3 py-2 text-xs font-medium text-foreground transition-colors hover:bg-accent disabled:opacity-40">
+            <button
+              onClick={downloadSendsPDF}
+              disabled={filteredSends.length === 0}
+              className="flex items-center gap-1.5 rounded-lg bg-muted px-3 py-2 text-xs font-medium text-foreground transition-colors hover:bg-accent disabled:opacity-40"
+            >
               <FileText className="h-3.5 w-3.5" /> PDF
             </button>
           </div>
         </div>
         {loading ? (
-          <div className="space-y-2">{[1, 2, 3].map((i) => <div key={i} className="h-10 animate-pulse rounded bg-muted" />)}</div>
+          <div className="space-y-2">
+            {[1, 2, 3].map((i) => (
+              <div key={i} className="h-10 animate-pulse rounded bg-muted" />
+            ))}
+          </div>
         ) : filteredSends.length === 0 ? (
-          <p className="py-8 text-center text-sm text-muted-foreground">No sends yet</p>
+          <p className="py-8 text-center text-sm text-muted-foreground">
+            No sends yet
+          </p>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left">
               <thead>
                 <tr className="border-b border-border">
-                  {["From Account", "Recipient", "Bank", "Amount", "Note", "Status", "Date"].map((h) => (
-                    <th key={h} className="pb-2 pr-4 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">{h}</th>
+                  {[
+                    "From Account",
+                    "Recipient",
+                    "Bank",
+                    "Amount",
+                    "Note",
+                    "Status",
+                    "Date",
+                  ].map((h) => (
+                    <th
+                      key={h}
+                      className="pb-2 pr-4 text-[11px] font-medium uppercase tracking-wider text-muted-foreground"
+                    >
+                      {h}
+                    </th>
                   ))}
                 </tr>
               </thead>
               <tbody>
                 {filteredSends.map((s) => (
-                  <tr key={s.id} className="border-b border-border/50 transition-colors hover:bg-accent/30">
+                  <tr
+                    key={s.id}
+                    className="border-b border-border/50 transition-colors hover:bg-accent/30"
+                  >
                     <td className="py-2.5 pr-4 text-xs text-foreground">
                       <p className="font-medium">{s.from_account_name}</p>
-                      <p className="text-muted-foreground">{s.from_bank_name}</p>
+                      <p className="text-muted-foreground">
+                        {s.from_bank_name}
+                      </p>
                     </td>
-                    <td className="py-2.5 pr-4 text-xs font-medium text-foreground">{s.recipient_name}</td>
-                    <td className="py-2.5 pr-4 text-xs text-muted-foreground">{s.recipient_bank}</td>
-                    <td className="py-2.5 pr-4 text-xs font-medium text-destructive">-{formatWithCurrency(s.amount, s.currency)}</td>
-                    <td className="py-2.5 pr-4 text-xs text-muted-foreground">{s.note}</td>
-                    <td className="py-2.5 pr-4"><StatusBadge status={s.status} /></td>
-                    <td className="py-2.5 pr-4 text-xs text-muted-foreground">{formatDate(s.sent_at)}</td>
+                    <td className="py-2.5 pr-4 text-xs font-medium text-foreground">
+                      {s.recipient_name}
+                    </td>
+                    <td className="py-2.5 pr-4 text-xs text-muted-foreground">
+                      {s.recipient_bank}
+                    </td>
+                    <td className="py-2.5 pr-4 text-xs font-medium text-destructive">
+                      -{formatWithCurrency(s.amount, s.currency)}
+                    </td>
+                    <td className="py-2.5 pr-4 text-xs text-muted-foreground">
+                      {s.note}
+                    </td>
+                    <td className="py-2.5 pr-4">
+                      <StatusBadge status={s.status} />
+                    </td>
+                    <td className="py-2.5 pr-4 text-xs text-muted-foreground">
+                      {formatDate(s.sent_at)}
+                    </td>
                   </tr>
                 ))}
               </tbody>

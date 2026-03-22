@@ -8,6 +8,8 @@ import {
   ArrowLeftRight,
   ChevronRight,
   Send,
+  History,
+  ExternalLink,
 } from "lucide-react";
 import { supabase, getWorkspaceId } from "@/lib/supabase";
 import { getUserId, getFullName } from "@/lib/auth";
@@ -15,6 +17,7 @@ import { formatDate } from "@/lib/format";
 import { EmptyState } from "@/components/EmptyState";
 import { notify } from "@/lib/notifications";
 import { useRealtimeSync } from "@/hooks/useRealtimeSync";
+import { useNavigate } from "react-router-dom";
 import type { CheckingAccount } from "@/types/database";
 import { toast } from "sonner";
 
@@ -51,7 +54,19 @@ interface DetailItem {
   highlight?: boolean;
 }
 
+interface AccountHistoryEntry {
+  id: string;
+  type: "balance" | "transfer" | "send";
+  date: string;
+  description: string;
+  amount: string;
+  direction?: "in" | "out";
+}
+
+type HistoryFilter = "all" | "balance" | "transfer" | "send";
+
 export default function Accounts() {
+  const navigate = useNavigate();
   const [accounts, setAccounts] = useState<CheckingAccount[]>([]);
   const [loading, setLoading] = useState(true);
   const [editModal, setEditModal] = useState<CheckingAccount | null>(null);
@@ -60,6 +75,14 @@ export default function Accounts() {
   const [transferModal, setTransferModal] = useState(false);
   const [sendModal, setSendModal] = useState(false);
   const [detailModal, setDetailModal] = useState<CheckingAccount | null>(null);
+  const [historyModal, setHistoryModal] = useState<CheckingAccount | null>(
+    null,
+  );
+  const [historyEntries, setHistoryEntries] = useState<AccountHistoryEntry[]>(
+    [],
+  );
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyFilter, setHistoryFilter] = useState<HistoryFilter>("all");
   const [newBalance, setNewBalance] = useState("");
   const [newAccountName, setNewAccountName] = useState("");
   const [balanceNote, setBalanceNote] = useState("");
@@ -122,6 +145,117 @@ export default function Accounts() {
     fetchAccounts();
     fetchExchangeRates().then(setRates);
   }, [fetchAccounts]);
+
+  const fetchAccountHistory = useCallback(async (acc: CheckingAccount) => {
+    setHistoryLoading(true);
+    setHistoryEntries([]);
+    const entries: AccountHistoryEntry[] = [];
+
+    const [balanceRes, transferRes, sendRes] = await Promise.all([
+      supabase
+        .from("checking_history")
+        .select("*")
+        .eq("account_id", acc.id)
+        .order("recorded_at", { ascending: false })
+        .limit(10),
+      supabase
+        .from("account_transfers")
+        .select(
+          "*, from:from_account_id(account_name), to:to_account_id(account_name)",
+        )
+        .or(`from_account_id.eq.${acc.id},to_account_id.eq.${acc.id}`)
+        .order("transferred_at", { ascending: false })
+        .limit(10),
+      supabase
+        .from("account_sends")
+        .select("*")
+        .eq("from_account_id", acc.id)
+        .order("sent_at", { ascending: false })
+        .limit(10),
+    ]);
+
+    if (!balanceRes.error) {
+      (balanceRes.data || []).forEach(
+        (h: {
+          id: string;
+          old_balance: number;
+          new_balance: number;
+          change_reason: string | null;
+          recorded_at: string;
+          updated_by_name?: string;
+        }) => {
+          const change = h.new_balance - h.old_balance;
+          entries.push({
+            id: h.id,
+            type: "balance",
+            date: h.recorded_at,
+            description: `Balance ${change >= 0 ? "increased" : "decreased"}${h.updated_by_name ? ` by ${h.updated_by_name}` : ""} — ${h.change_reason || "Manual update"}`,
+            amount: `${change >= 0 ? "+" : ""}${formatWithCurrency(Math.abs(change), acc.currency || "USD")}`,
+            direction: change >= 0 ? "in" : "out",
+          });
+        },
+      );
+    }
+
+    if (!transferRes.error) {
+      (transferRes.data || []).forEach(
+        (t: {
+          id: string;
+          from_account_id: string;
+          amount: number;
+          converted_amount: number;
+          from_currency: string;
+          to_currency: string;
+          transferred_at: string;
+          from: { account_name: string } | null;
+          to: { account_name: string } | null;
+        }) => {
+          const isFrom = t.from_account_id === acc.id;
+          entries.push({
+            id: t.id,
+            type: "transfer",
+            date: t.transferred_at,
+            description: isFrom
+              ? `Transferred to ${t.to?.account_name || "account"}`
+              : `Received from ${t.from?.account_name || "account"}`,
+            amount: isFrom
+              ? `-${formatWithCurrency(t.amount, t.from_currency)}`
+              : `+${formatWithCurrency(t.converted_amount || t.amount, t.to_currency)}`,
+            direction: isFrom ? "out" : "in",
+          });
+        },
+      );
+    }
+
+    if (!sendRes.error) {
+      (sendRes.data || []).forEach(
+        (s: {
+          id: string;
+          amount: number;
+          currency: string;
+          recipient_name: string;
+          recipient_bank: string;
+          status: string;
+          sent_at: string;
+        }) => {
+          entries.push({
+            id: s.id,
+            type: "send",
+            date: s.sent_at,
+            description: `Sent to ${s.recipient_name} — ${s.recipient_bank} (${s.status})`,
+            amount: `-${formatWithCurrency(s.amount, s.currency)}`,
+            direction: "out",
+          });
+        },
+      );
+    }
+
+    entries.sort(
+      (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime(),
+    );
+    setHistoryEntries(entries);
+    setHistoryLoading(false);
+  }, []);
 
   const totalInUSD = accounts.reduce((sum, acc) => {
     const rate = rates[acc.currency || "USD"] || 1;
@@ -429,6 +563,23 @@ export default function Accounts() {
   const sendFromAcc = accounts.find((a) => a.id === send.from_account_id);
   const sendAmount = parseFloat(send.amount) || 0;
 
+  const filteredHistory = historyEntries
+    .filter((e) => historyFilter === "all" || e.type === historyFilter)
+    .slice(0, 4);
+
+  const typeLabel: Record<HistoryFilter, string> = {
+    all: "All",
+    balance: "Balance",
+    transfer: "Transfers",
+    send: "Sends",
+  };
+
+  const typeBadge: Record<string, string> = {
+    balance: "bg-indigo-500/10 text-indigo-400",
+    transfer: "bg-amber-500/10 text-amber-500",
+    send: "bg-primary/10 text-primary",
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
@@ -572,6 +723,16 @@ export default function Accounts() {
                 </button>
                 <button
                   onClick={() => {
+                    setHistoryModal(acc);
+                    setHistoryFilter("all");
+                    fetchAccountHistory(acc);
+                  }}
+                  className="flex items-center justify-center rounded-md bg-muted px-3 py-2 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                >
+                  <History className="h-3 w-3" />
+                </button>
+                <button
+                  onClick={() => {
                     setSend((p) => ({ ...p, from_account_id: acc.id }));
                     setSendModal(true);
                   }}
@@ -589,6 +750,94 @@ export default function Accounts() {
             </div>
           ))}
         </div>
+      )}
+
+      {/* Account History Modal */}
+      {historyModal && (
+        <Modal
+          onClose={() => setHistoryModal(null)}
+          title={`${historyModal.account_name} — History`}
+        >
+          <div className="space-y-4">
+            <div className="flex items-center justify-between">
+              <div className="flex gap-1 rounded-lg bg-muted p-1">
+                {(
+                  ["all", "balance", "transfer", "send"] as HistoryFilter[]
+                ).map((f) => (
+                  <button
+                    key={f}
+                    onClick={() => setHistoryFilter(f)}
+                    className={`rounded-md px-2.5 py-1 text-xs font-medium capitalize transition-colors ${historyFilter === f ? "bg-card text-foreground shadow-stroke" : "text-muted-foreground hover:text-foreground"}`}
+                  >
+                    {typeLabel[f]}
+                  </button>
+                ))}
+              </div>
+              <button
+                onClick={() => {
+                  setHistoryModal(null);
+                  navigate(`/accounts/history?account=${historyModal.id}`);
+                }}
+                className="flex items-center gap-1 text-xs text-primary hover:underline"
+              >
+                View all <ExternalLink className="h-3 w-3" />
+              </button>
+            </div>
+
+            {historyLoading ? (
+              <div className="space-y-2">
+                {[1, 2, 3, 4].map((i) => (
+                  <div
+                    key={i}
+                    className="h-12 animate-pulse rounded-lg bg-muted"
+                  />
+                ))}
+              </div>
+            ) : filteredHistory.length === 0 ? (
+              <p className="py-8 text-center text-sm text-muted-foreground">
+                No {historyFilter === "all" ? "" : historyFilter} history yet
+              </p>
+            ) : (
+              <div className="space-y-2">
+                {filteredHistory.map((entry) => (
+                  <div
+                    key={entry.id}
+                    className="flex items-start gap-3 rounded-lg bg-muted/40 px-3 py-2.5"
+                  >
+                    <span
+                      className={`mt-0.5 rounded-full px-2 py-0.5 text-[10px] font-medium capitalize shrink-0 ${typeBadge[entry.type]}`}
+                    >
+                      {entry.type}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs text-foreground truncate">
+                        {entry.description}
+                      </p>
+                      <p className="text-[11px] text-muted-foreground">
+                        {formatDate(entry.date)}
+                      </p>
+                    </div>
+                    <span
+                      className={`text-xs font-semibold shrink-0 ${entry.direction === "in" ? "text-primary" : "text-destructive"}`}
+                    >
+                      {entry.amount}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <button
+              onClick={() => {
+                setHistoryModal(null);
+                navigate(`/accounts/history?account=${historyModal.id}`);
+              }}
+              className="w-full rounded-lg bg-muted py-2.5 text-xs font-medium text-foreground transition-colors hover:bg-accent flex items-center justify-center gap-2"
+            >
+              <ExternalLink className="h-3.5 w-3.5" /> View Full History
+            </button>
+          </div>
+        </Modal>
       )}
 
       {detailModal && (

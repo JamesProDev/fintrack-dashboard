@@ -548,6 +548,23 @@ export default function Accounts() {
                   />
                 ))}
               </div>
+              <div className="mt-2 space-y-0.5">
+                <p className="text-[11px] text-muted-foreground">
+                  Created:{" "}
+                  <span className="text-foreground">
+                    {formatDate(acc.created_at)}
+                  </span>
+                </p>
+                {acc.updated_at && acc.updated_at !== acc.created_at && (
+                  <p className="text-[11px] text-muted-foreground">
+                    Last updated:{" "}
+                    <span className="text-primary">
+                      {formatDate(acc.updated_at)}
+                    </span>
+                  </p>
+                )}
+              </div>
+
               <div className="mt-4 flex gap-2">
                 <button
                   onClick={() => {

@@ -16,6 +16,7 @@ import Savings from "./pages/Savings";
 import Stocks from "./pages/Stocks";
 import Crypto from "./pages/Crypto";
 import Markets from "./pages/Markets";
+import Todos from "./pages/Todos";
 import Notifications from "./pages/Notifications";
 import Settings from "./pages/Settings";
 import NotFound from "./pages/NotFound";
@@ -33,7 +34,13 @@ const App = () => (
           <Route path="/forgot-password" element={<ForgotPassword />} />
           <Route path="/reset-password" element={<ResetPassword />} />
           <Route path="/" element={<Navigate to="/dashboard" replace />} />
-          <Route element={<AuthGuard><AppLayout /></AuthGuard>}>
+          <Route
+            element={
+              <AuthGuard>
+                <AppLayout />
+              </AuthGuard>
+            }
+          >
             <Route path="/dashboard" element={<Dashboard />} />
             <Route path="/accounts" element={<Accounts />} />
             <Route path="/accounts/overview" element={<AccountsOverview />} />
@@ -42,6 +49,7 @@ const App = () => (
             <Route path="/stocks" element={<Stocks />} />
             <Route path="/crypto" element={<Crypto />} />
             <Route path="/markets" element={<Markets />} />
+            <Route path="/todos" element={<Todos />} />
             <Route path="/notifications" element={<Notifications />} />
             <Route path="/settings" element={<Settings />} />
           </Route>

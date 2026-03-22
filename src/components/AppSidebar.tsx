@@ -1,9 +1,21 @@
 import { useLocation, Link } from "react-router-dom";
 import { useState, useEffect } from "react";
 import {
-  LayoutDashboard, Landmark, TrendingUp, Bell, Settings,
-  LogOut, BarChart3, LineChart, CreditCard, Bitcoin,
-  History, Table2, ChevronDown, ChevronRight,
+  LayoutDashboard,
+  Landmark,
+  TrendingUp,
+  Bell,
+  Settings,
+  LogOut,
+  BarChart3,
+  LineChart,
+  CreditCard,
+  Bitcoin,
+  History,
+  Table2,
+  ChevronDown,
+  ChevronRight,
+  CheckSquare,
 } from "lucide-react";
 import { supabase, getWorkspaceId } from "@/lib/supabase";
 import { logout, getEmail, getFullName } from "@/lib/auth";
@@ -23,6 +35,7 @@ const navItems = [
   { title: "Stocks", url: "/stocks", icon: TrendingUp },
   { title: "Crypto", url: "/crypto", icon: Bitcoin },
   { title: "Markets", url: "/markets", icon: LineChart },
+  { title: "To Do", url: "/todos", icon: CheckSquare },
   { title: "Notifications", url: "/notifications", icon: Bell },
   { title: "Settings", url: "/settings", icon: Settings },
 ];
@@ -30,6 +43,7 @@ const navItems = [
 export function AppSidebar() {
   const location = useLocation();
   const [unreadCount, setUnreadCount] = useState(0);
+  const [activeTodosCount, setActiveTodosCount] = useState(0);
   const [expanded, setExpanded] = useState(false);
   const userEmail = getEmail() || "user@fintrack.com";
   const fullName = getFullName();
@@ -53,9 +67,19 @@ export function AppSidebar() {
       setUnreadCount(count || 0);
     }
 
-    fetchUnread();
+    async function fetchActiveTodos() {
+      const { count } = await supabase
+        .from("todos")
+        .select("*", { count: "exact", head: true })
+        .eq("workspace_id", workspaceId!)
+        .eq("is_done", false);
+      setActiveTodosCount(count || 0);
+    }
 
-    const channel = supabase
+    fetchUnread();
+    fetchActiveTodos();
+
+    const notifChannel = supabase
       .channel("sidebar-notif-count")
       .on(
         "postgres_changes",
@@ -65,14 +89,36 @@ export function AppSidebar() {
           table: "notifications",
           filter: `workspace_id=eq.${workspaceId}`,
         },
-        () => { fetchUnread(); }
+        () => {
+          fetchUnread();
+        },
       )
       .subscribe();
 
-    const interval = setInterval(fetchUnread, 5000);
+    const todosChannel = supabase
+      .channel("sidebar-todos-count")
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "todos",
+          filter: `workspace_id=eq.${workspaceId}`,
+        },
+        () => {
+          fetchActiveTodos();
+        },
+      )
+      .subscribe();
+
+    const interval = setInterval(() => {
+      fetchUnread();
+      fetchActiveTodos();
+    }, 5000);
 
     return () => {
-      supabase.removeChannel(channel);
+      supabase.removeChannel(notifChannel);
+      supabase.removeChannel(todosChannel);
       clearInterval(interval);
     };
   }, [workspaceId]);
@@ -81,14 +127,17 @@ export function AppSidebar() {
     <aside className="fixed left-0 top-0 z-40 flex h-screen w-60 flex-col bg-card shadow-stroke">
       <div className="flex items-center gap-2.5 px-6 py-5">
         <BarChart3 className="h-6 w-6 text-primary" />
-        <span className="text-lg font-semibold tracking-tight text-foreground">FinTrack</span>
+        <span className="text-lg font-semibold tracking-tight text-foreground">
+          FinTrack
+        </span>
       </div>
 
       <nav className="flex-1 space-y-0.5 overflow-y-auto px-3 pt-2">
         {navItems.map((item) => {
           const active = location.pathname === item.url;
           const hasChildren = item.children && item.children.length > 0;
-          const isParentActive = hasChildren && location.pathname.startsWith(item.url);
+          const isParentActive =
+            hasChildren && location.pathname.startsWith(item.url);
 
           if (hasChildren) {
             return (
@@ -169,13 +218,20 @@ export function AppSidebar() {
                   {unreadCount}
                 </span>
               )}
+              {item.title === "To Do" && activeTodosCount > 0 && (
+                <span className="ml-auto flex h-5 min-w-5 items-center justify-center rounded-full bg-amber-500/15 px-1.5 text-[11px] font-medium text-amber-500">
+                  {activeTodosCount}
+                </span>
+              )}
             </Link>
           );
         })}
       </nav>
 
       <div className="border-t border-border px-4 py-4">
-        <p className="truncate text-xs font-medium text-foreground">{fullName}</p>
+        <p className="truncate text-xs font-medium text-foreground">
+          {fullName}
+        </p>
         <p className="truncate text-xs text-muted-foreground">{userEmail}</p>
         <button
           onClick={logout}

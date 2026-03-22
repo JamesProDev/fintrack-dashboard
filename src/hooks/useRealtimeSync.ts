@@ -1,6 +1,5 @@
 import { useEffect } from "react";
 import { supabase, getWorkspaceId } from "@/lib/supabase";
-import { getUserId } from "@/lib/auth";
 import { RealtimePostgresChangesPayload } from "@supabase/supabase-js";
 
 const TABLES = [
@@ -13,6 +12,7 @@ const TABLES = [
   "notifications",
   "earnings_snapshots",
   "market_favorites",
+  "todos",
 ];
 
 type RowWithUserId = {
@@ -23,12 +23,11 @@ type RowWithUserId = {
 export function useRealtimeSync(onRemoteChange: () => void) {
   useEffect(() => {
     const workspaceId = getWorkspaceId();
-    const userId = getUserId();
     if (!workspaceId) return;
 
     const channels = TABLES.map((table) => {
       const channel = supabase
-        .channel(`realtime:${table}:${workspaceId}`)
+        .channel(`realtime:${table}:${workspaceId}:${Date.now()}`)
         .on<RowWithUserId>(
           "postgres_changes",
           {
@@ -37,13 +36,8 @@ export function useRealtimeSync(onRemoteChange: () => void) {
             table,
             filter: `workspace_id=eq.${workspaceId}`,
           },
-          (payload: RealtimePostgresChangesPayload<RowWithUserId>) => {
-            const newRow = payload.new as RowWithUserId | null;
-            const oldRow = payload.old as RowWithUserId | null;
-            const changedBy = newRow?.user_id ?? oldRow?.user_id ?? null;
-            if (changedBy && changedBy !== userId) {
-              onRemoteChange();
-            }
+          (_payload: RealtimePostgresChangesPayload<RowWithUserId>) => {
+            onRemoteChange();
           },
         )
         .subscribe();

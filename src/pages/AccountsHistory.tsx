@@ -46,6 +46,7 @@ interface HistoryRow {
   change_reason: string;
   recorded_at: string;
   currency: string;
+  updated_by_name: string | null;
 }
 
 interface SendRow {
@@ -67,6 +68,7 @@ interface RawHistoryRow {
   new_balance: number;
   change_reason: string | null;
   recorded_at: string;
+  updated_by_name: string | null;
   checking_accounts: {
     account_name: string;
     bank_name: string;
@@ -101,19 +103,11 @@ export default function AccountsHistory() {
     }
     setLoading(true);
 
-    const userRes = await supabase
-      .from("checking_accounts")
-      .select("user_id")
-      .eq("workspace_id", workspaceId)
-      .limit(1);
-
-    const userId = userRes.data?.[0]?.user_id || "";
-
     const [historyRes, sendsRes] = await Promise.all([
       supabase
         .from("checking_history")
         .select("*, checking_accounts(account_name, bank_name, currency)")
-        .eq("user_id", userId)
+        .eq("checking_accounts.workspace_id", workspaceId)
         .order("recorded_at", { ascending: false }),
       supabase
         .from("account_sends")
@@ -124,16 +118,19 @@ export default function AccountsHistory() {
 
     if (!historyRes.error) {
       setHistory(
-        ((historyRes.data as RawHistoryRow[]) || []).map((h) => ({
-          id: h.id,
-          account_name: h.checking_accounts?.account_name || "—",
-          bank_name: h.checking_accounts?.bank_name || "—",
-          old_balance: h.old_balance,
-          new_balance: h.new_balance,
-          change_reason: h.change_reason || "Manual update",
-          recorded_at: h.recorded_at,
-          currency: h.checking_accounts?.currency || "USD",
-        })),
+        ((historyRes.data as RawHistoryRow[]) || [])
+          .filter((h) => h.checking_accounts !== null)
+          .map((h) => ({
+            id: h.id,
+            account_name: h.checking_accounts?.account_name || "—",
+            bank_name: h.checking_accounts?.bank_name || "—",
+            old_balance: h.old_balance,
+            new_balance: h.new_balance,
+            change_reason: h.change_reason || "Manual update",
+            recorded_at: h.recorded_at,
+            currency: h.checking_accounts?.currency || "USD",
+            updated_by_name: h.updated_by_name || null,
+          })),
       );
     }
 
@@ -172,7 +169,8 @@ export default function AccountsHistory() {
       !search ||
       h.account_name.toLowerCase().includes(search.toLowerCase()) ||
       h.bank_name.toLowerCase().includes(search.toLowerCase()) ||
-      h.change_reason.toLowerCase().includes(search.toLowerCase()),
+      h.change_reason.toLowerCase().includes(search.toLowerCase()) ||
+      (h.updated_by_name || "").toLowerCase().includes(search.toLowerCase()),
   );
 
   const filteredSends = sends.filter(
@@ -194,6 +192,7 @@ export default function AccountsHistory() {
       "Change",
       "Currency",
       "Reason",
+      "Updated By",
     ];
     const rows = filteredHistory.map((h) => [
       h.account_name,
@@ -204,6 +203,7 @@ export default function AccountsHistory() {
       (h.new_balance - h.old_balance).toFixed(2),
       h.currency,
       h.change_reason,
+      h.updated_by_name || "—",
     ]);
     const csv = [headers, ...rows]
       .map((r) => r.map((c) => `"${c}"`).join(","))
@@ -268,6 +268,7 @@ export default function AccountsHistory() {
         <td>${formatWithCurrency(h.new_balance, h.currency)}</td>
         <td style="color:${isPositive ? "#10b981" : "#ef4444"};font-weight:600">${isPositive ? "+" : ""}${formatWithCurrency(Math.abs(change), h.currency)}</td>
         <td>${h.change_reason}</td>
+        <td style="color:#6366f1;font-weight:500">${h.updated_by_name || "—"}</td>
       </tr>`;
       })
       .join("");
@@ -295,7 +296,7 @@ export default function AccountsHistory() {
       <div class="stat-card"><div class="stat-label">Increases</div><div class="stat-value" style="color:#10b981">${filteredHistory.filter((h) => h.new_balance > h.old_balance).length}</div></div>
       <div class="stat-card"><div class="stat-label">Decreases</div><div class="stat-value" style="color:#ef4444">${filteredHistory.filter((h) => h.new_balance < h.old_balance).length}</div></div>
     </div>
-    <table><thead><tr><th>Account</th><th>Bank</th><th>Date</th><th>Previous</th><th>New</th><th>Change</th><th>Reason</th></tr></thead>
+    <table><thead><tr><th>Account</th><th>Bank</th><th>Date</th><th>Previous</th><th>New</th><th>Change</th><th>Reason</th><th>Updated By</th></tr></thead>
     <tbody>${rows}</tbody></table>
     <div class="footer"><span>FinTrack - Personal Finance Dashboard</span><span>Confidential</span></div>
     <script>window.onload=function(){window.print()}</script></body></html>`);
@@ -424,6 +425,7 @@ export default function AccountsHistory() {
                     "New Balance",
                     "Change",
                     "Reason",
+                    "Updated By",
                   ].map((h) => (
                     <th
                       key={h}
@@ -466,6 +468,9 @@ export default function AccountsHistory() {
                       </td>
                       <td className="py-2.5 pr-4 text-xs text-muted-foreground">
                         {h.change_reason}
+                      </td>
+                      <td className="py-2.5 pr-4 text-xs font-medium text-indigo-400">
+                        {h.updated_by_name || "—"}
                       </td>
                     </tr>
                   );

@@ -10,7 +10,7 @@ import {
   Send,
 } from "lucide-react";
 import { supabase, getWorkspaceId } from "@/lib/supabase";
-import { getUserId } from "@/lib/auth";
+import { getUserId, getFullName } from "@/lib/auth";
 import { formatDate } from "@/lib/format";
 import { EmptyState } from "@/components/EmptyState";
 import { notify } from "@/lib/notifications";
@@ -173,17 +173,33 @@ export default function Accounts() {
     if (!editModal || !newBalance) return;
     setSaving(true);
     const newBal = parseFloat(newBalance);
+    const oldBal = editModal.balance;
+
     const { error } = await supabase
       .from("checking_accounts")
       .update({ balance: newBal })
       .eq("id", editModal.id)
       .eq("workspace_id", workspaceId);
-    if (error) toast.error("Failed to update balance: " + error.message);
-    else {
-      toast.success("Balance updated");
-      notify.checkingUpdated(editModal.account_name, editModal.balance, newBal);
-      fetchAccounts();
+
+    if (error) {
+      toast.error("Failed to update balance: " + error.message);
+      setSaving(false);
+      return;
     }
+
+    await supabase.from("checking_history").insert({
+      account_id: editModal.id,
+      user_id: userId,
+      old_balance: oldBal,
+      new_balance: newBal,
+      change_reason: balanceNote || "Manual update",
+      updated_by_name: getFullName(),
+      recorded_at: new Date().toISOString(),
+    });
+
+    toast.success("Balance updated");
+    notify.checkingUpdated(editModal.account_name, oldBal, newBal);
+    fetchAccounts();
     setSaving(false);
     setEditModal(null);
     setNewBalance("");

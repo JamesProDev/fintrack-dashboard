@@ -61,6 +61,8 @@ export default function Accounts() {
   const [sendModal, setSendModal] = useState(false);
   const [detailModal, setDetailModal] = useState<CheckingAccount | null>(null);
   const [newBalance, setNewBalance] = useState("");
+  const [newBankName, setNewBankName] = useState("");
+  const [newAccountName, setNewAccountName] = useState("");
   const [balanceNote, setBalanceNote] = useState("");
   const [saving, setSaving] = useState(false);
   const [rates, setRates] = useState<Record<string, number>>({
@@ -169,40 +171,57 @@ export default function Accounts() {
     setSaving(false);
   };
 
-  const handleEditBalance = async () => {
-    if (!editModal || !newBalance) return;
+  const handleEditAccount = async () => {
+    if (!editModal) return;
     setSaving(true);
     const newBal = parseFloat(newBalance);
     const oldBal = editModal.balance;
+    const balanceChanged = newBalance !== "" && newBal !== oldBal;
+    const nameChanged =
+      newBankName !== editModal.bank_name ||
+      newAccountName !== editModal.account_name;
+
+    const updates: Record<string, string | number> = {};
+    if (newBankName.trim()) updates.bank_name = newBankName.trim();
+    if (newAccountName.trim()) updates.account_name = newAccountName.trim();
+    if (newBalance !== "") updates.balance = newBal;
 
     const { error } = await supabase
       .from("checking_accounts")
-      .update({ balance: newBal })
+      .update(updates)
       .eq("id", editModal.id)
       .eq("workspace_id", workspaceId);
 
     if (error) {
-      toast.error("Failed to update balance: " + error.message);
+      toast.error("Failed to update account: " + error.message);
       setSaving(false);
       return;
     }
 
-    await supabase.from("checking_history").insert({
-      account_id: editModal.id,
-      user_id: userId,
-      old_balance: oldBal,
-      new_balance: newBal,
-      change_reason: balanceNote || "Manual update",
-      updated_by_name: getFullName(),
-      recorded_at: new Date().toISOString(),
-    });
+    if (balanceChanged) {
+      await supabase.from("checking_history").insert({
+        account_id: editModal.id,
+        user_id: userId,
+        old_balance: oldBal,
+        new_balance: newBal,
+        change_reason: balanceNote || "Manual update",
+        updated_by_name: getFullName(),
+        recorded_at: new Date().toISOString(),
+      });
+      notify.checkingUpdated(
+        newAccountName || editModal.account_name,
+        oldBal,
+        newBal,
+      );
+    }
 
-    toast.success("Balance updated");
-    notify.checkingUpdated(editModal.account_name, oldBal, newBal);
+    if (nameChanged || balanceChanged) toast.success("Account updated");
     fetchAccounts();
     setSaving(false);
     setEditModal(null);
     setNewBalance("");
+    setNewBankName("");
+    setNewAccountName("");
     setBalanceNote("");
   };
 
@@ -534,10 +553,12 @@ export default function Accounts() {
                   onClick={() => {
                     setEditModal(acc);
                     setNewBalance(acc.balance.toString());
+                    setNewBankName(acc.bank_name);
+                    setNewAccountName(acc.account_name);
                   }}
                   className="flex flex-1 items-center justify-center gap-1.5 rounded-md bg-muted py-2 text-xs font-medium text-foreground transition-colors hover:bg-accent"
                 >
-                  <Pencil className="h-3 w-3" /> Edit Balance
+                  <Pencil className="h-3 w-3" /> Edit
                 </button>
                 <button
                   onClick={() => {
@@ -634,10 +655,12 @@ export default function Accounts() {
                   setDetailModal(null);
                   setEditModal(detailModal);
                   setNewBalance(detailModal.balance.toString());
+                  setNewBankName(detailModal.bank_name);
+                  setNewAccountName(detailModal.account_name);
                 }}
                 className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-muted py-2.5 text-xs font-medium text-foreground transition-colors hover:bg-accent"
               >
-                <Pencil className="h-3.5 w-3.5" /> Edit Balance
+                <Pencil className="h-3.5 w-3.5" /> Edit
               </button>
               <button
                 onClick={() => {
@@ -1001,7 +1024,16 @@ export default function Accounts() {
       )}
 
       {editModal && (
-        <Modal onClose={() => setEditModal(null)} title="Edit Balance">
+        <Modal
+          onClose={() => {
+            setEditModal(null);
+            setNewBalance("");
+            setNewBankName("");
+            setNewAccountName("");
+            setBalanceNote("");
+          }}
+          title="Edit Account"
+        >
           <div className="space-y-4">
             <div className="rounded-lg border border-border bg-muted/50 px-3 py-2.5">
               <p className="text-[11px] text-muted-foreground">
@@ -1016,20 +1048,44 @@ export default function Accounts() {
             </div>
             <div>
               <label className="mb-1.5 block text-xs font-medium text-muted-foreground">
-                New Balance
+                Bank Name
+              </label>
+              <input
+                type="text"
+                value={newBankName}
+                onChange={(e) => setNewBankName(e.target.value)}
+                placeholder="e.g. Deutsche Bank"
+                className="w-full rounded-lg border border-border bg-muted px-3 py-2.5 text-sm text-foreground placeholder:text-muted-foreground/50 focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
+              />
+            </div>
+            <div>
+              <label className="mb-1.5 block text-xs font-medium text-muted-foreground">
+                Account Name
+              </label>
+              <input
+                type="text"
+                value={newAccountName}
+                onChange={(e) => setNewAccountName(e.target.value)}
+                placeholder="e.g. Main Account"
+                className="w-full rounded-lg border border-border bg-muted px-3 py-2.5 text-sm text-foreground placeholder:text-muted-foreground/50 focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
+              />
+            </div>
+            <div>
+              <label className="mb-1.5 block text-xs font-medium text-muted-foreground">
+                New Balance (optional)
               </label>
               <input
                 type="number"
                 step="0.01"
                 value={newBalance}
                 onChange={(e) => setNewBalance(e.target.value)}
-                placeholder="Enter new balance"
+                placeholder="Leave empty to keep current"
                 className="w-full rounded-lg border border-border bg-muted px-3 py-2.5 text-sm text-foreground placeholder:text-muted-foreground/50 focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
               />
             </div>
             <div>
               <label className="mb-1.5 block text-xs font-medium text-muted-foreground">
-                Note (optional)
+                Note for balance change (optional)
               </label>
               <input
                 value={balanceNote}
@@ -1039,11 +1095,11 @@ export default function Accounts() {
               />
             </div>
             <button
-              onClick={handleEditBalance}
+              onClick={handleEditAccount}
               disabled={saving}
               className="w-full rounded-lg bg-primary py-2.5 text-sm font-medium text-primary-foreground transition-all hover:brightness-110 active:scale-[0.98] disabled:opacity-50"
             >
-              {saving ? "Updating…" : "Update Balance"}
+              {saving ? "Saving…" : "Save Changes"}
             </button>
           </div>
         </Modal>

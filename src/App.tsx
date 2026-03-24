@@ -15,6 +15,7 @@ import AccountsHistory from "./pages/AccountsHistory";
 import Savings from "./pages/Savings";
 import RealEstate from "./pages/RealEstate";
 import RealEstateUnit from "./pages/RealEstateUnit";
+import Expenses from "./pages/Expenses";
 import Stocks from "./pages/Stocks";
 import Crypto from "./pages/Crypto";
 import Markets from "./pages/Markets";
@@ -50,6 +51,7 @@ const App = () => (
             <Route path="/savings" element={<Savings />} />
             <Route path="/real-estate" element={<RealEstate />} />
             <Route path="/real-estate/:id" element={<RealEstateUnit />} />
+            <Route path="/expenses" element={<Expenses />} />
             <Route path="/stocks" element={<Stocks />} />
             <Route path="/crypto" element={<Crypto />} />
             <Route path="/markets" element={<Markets />} />

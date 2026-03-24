@@ -17,6 +17,7 @@ import {
   ChevronRight,
   CheckSquare,
   Building2,
+  Receipt,
 } from "lucide-react";
 import { supabase, getWorkspaceId } from "@/lib/supabase";
 import { logout, getEmail, getFullName } from "@/lib/auth";
@@ -34,6 +35,7 @@ const navItems = [
   },
   { title: "Savings", url: "/savings", icon: Landmark },
   { title: "Real Estate", url: "/real-estate", icon: Building2 },
+  { title: "Expenses", url: "/expenses", icon: Receipt },
   { title: "Stocks", url: "/stocks", icon: TrendingUp },
   { title: "Crypto", url: "/crypto", icon: Bitcoin },
   { title: "Markets", url: "/markets", icon: LineChart },

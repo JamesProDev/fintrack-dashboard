@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from "react";
-import { Download, FileText, Search, X } from "lucide-react";
+import { Download, FileText, Search, X, ChevronDown } from "lucide-react";
 import { supabase, getWorkspaceId } from "@/lib/supabase";
 import { formatDate } from "@/lib/format";
 import { useRealtimeSync } from "@/hooks/useRealtimeSync";
@@ -51,6 +51,23 @@ interface HistoryRow {
   updated_by_name: string | null;
 }
 
+interface TransferRow {
+  id: string;
+  from_account_id: string;
+  to_account_id: string;
+  amount: number;
+  converted_amount: number;
+  from_currency: string;
+  to_currency: string;
+  exchange_rate: number;
+  note: string | null;
+  transferred_at: string;
+  from_account_name: string;
+  from_bank_name: string;
+  to_account_name: string;
+  to_bank_name: string;
+}
+
 interface SendRow {
   id: string;
   from_account_id: string;
@@ -86,6 +103,21 @@ interface RawHistoryRow {
   } | null;
 }
 
+interface RawTransferRow {
+  id: string;
+  from_account_id: string;
+  to_account_id: string;
+  amount: number;
+  converted_amount: number;
+  from_currency: string;
+  to_currency: string;
+  exchange_rate: number;
+  note: string | null;
+  transferred_at: string;
+  from: { account_name: string; bank_name: string } | null;
+  to: { account_name: string; bank_name: string } | null;
+}
+
 interface RawSendRow {
   id: string;
   from_account_id: string;
@@ -102,14 +134,17 @@ interface RawSendRow {
 export default function AccountsHistory() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [history, setHistory] = useState<HistoryRow[]>([]);
+  const [transfers, setTransfers] = useState<TransferRow[]>([]);
   const [sends, setSends] = useState<SendRow[]>([]);
   const [accounts, setAccounts] = useState<AccountBasic[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
+  const [transferSearch, setTransferSearch] = useState("");
   const [sendSearch, setSendSearch] = useState("");
   const [selectedAccountId, setSelectedAccountId] = useState<string>(
     searchParams.get("account") || "",
   );
+  const [dropdownOpen, setDropdownOpen] = useState(false);
   const workspaceId = getWorkspaceId();
 
   const fetchAccounts = useCallback(async () => {
@@ -129,12 +164,19 @@ export default function AccountsHistory() {
     }
     setLoading(true);
 
-    const [historyRes, sendsRes] = await Promise.all([
+    const [historyRes, transfersRes, sendsRes] = await Promise.all([
       supabase
         .from("checking_history")
         .select("*, checking_accounts(account_name, bank_name, currency)")
         .eq("checking_accounts.workspace_id", workspaceId)
         .order("recorded_at", { ascending: false }),
+      supabase
+        .from("account_transfers")
+        .select(
+          "*, from:from_account_id(account_name, bank_name), to:to_account_id(account_name, bank_name)",
+        )
+        .eq("workspace_id", workspaceId)
+        .order("transferred_at", { ascending: false }),
       supabase
         .from("account_sends")
         .select("*, from:from_account_id(account_name, bank_name)")
@@ -158,6 +200,27 @@ export default function AccountsHistory() {
             currency: h.checking_accounts?.currency || "USD",
             updated_by_name: h.updated_by_name || null,
           })),
+      );
+    }
+
+    if (!transfersRes.error) {
+      setTransfers(
+        ((transfersRes.data as RawTransferRow[]) || []).map((t) => ({
+          id: t.id,
+          from_account_id: t.from_account_id,
+          to_account_id: t.to_account_id,
+          amount: t.amount,
+          converted_amount: t.converted_amount,
+          from_currency: t.from_currency,
+          to_currency: t.to_currency,
+          exchange_rate: t.exchange_rate,
+          note: t.note,
+          transferred_at: t.transferred_at,
+          from_account_name: t.from?.account_name || "—",
+          from_bank_name: t.from?.bank_name || "—",
+          to_account_name: t.to?.account_name || "—",
+          to_bank_name: t.to?.bank_name || "—",
+        })),
       );
     }
 
@@ -193,7 +256,6 @@ export default function AccountsHistory() {
     fetchHistory();
   }, [fetchAccounts, fetchHistory]);
 
-  // Sync URL param to state
   useEffect(() => {
     const paramAccount = searchParams.get("account") || "";
     setSelectedAccountId(paramAccount);
@@ -201,11 +263,9 @@ export default function AccountsHistory() {
 
   const handleAccountFilter = (id: string) => {
     setSelectedAccountId(id);
-    if (id) {
-      setSearchParams({ account: id });
-    } else {
-      setSearchParams({});
-    }
+    setDropdownOpen(false);
+    if (id) setSearchParams({ account: id });
+    else setSearchParams({});
   };
 
   const selectedAccount = accounts.find((a) => a.id === selectedAccountId);
@@ -219,6 +279,21 @@ export default function AccountsHistory() {
       h.bank_name.toLowerCase().includes(search.toLowerCase()) ||
       h.change_reason.toLowerCase().includes(search.toLowerCase()) ||
       (h.updated_by_name || "").toLowerCase().includes(search.toLowerCase());
+    return matchesAccount && matchesSearch;
+  });
+
+  const filteredTransfers = transfers.filter((t) => {
+    const matchesAccount =
+      !selectedAccountId ||
+      t.from_account_id === selectedAccountId ||
+      t.to_account_id === selectedAccountId;
+    const matchesSearch =
+      !transferSearch ||
+      t.from_account_name
+        .toLowerCase()
+        .includes(transferSearch.toLowerCase()) ||
+      t.to_account_name.toLowerCase().includes(transferSearch.toLowerCase()) ||
+      (t.note || "").toLowerCase().includes(transferSearch.toLowerCase());
     return matchesAccount && matchesSearch;
   });
 
@@ -268,6 +343,44 @@ export default function AccountsHistory() {
     link.click();
     URL.revokeObjectURL(url);
     toast.success("Balance history CSV downloaded");
+  };
+
+  const downloadTransfersCSV = () => {
+    const headers = [
+      "From Account",
+      "From Bank",
+      "To Account",
+      "To Bank",
+      "Amount Sent",
+      "Amount Received",
+      "Exchange Rate",
+      "Note",
+      "Date",
+    ];
+    const rows = filteredTransfers.map((t) => [
+      t.from_account_name,
+      t.from_bank_name,
+      t.to_account_name,
+      t.to_bank_name,
+      formatWithCurrency(t.amount, t.from_currency),
+      formatWithCurrency(t.converted_amount || t.amount, t.to_currency),
+      t.from_currency !== t.to_currency
+        ? Number(t.exchange_rate).toFixed(4)
+        : "—",
+      t.note || "—",
+      new Date(t.transferred_at).toLocaleDateString("en-US"),
+    ]);
+    const csv = [headers, ...rows]
+      .map((r) => r.map((c) => `"${c}"`).join(","))
+      .join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `fintrack-transfer-history-${new Date().toISOString().split("T")[0]}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+    toast.success("Transfer history CSV downloaded");
   };
 
   const downloadSendsCSV = () => {
@@ -416,43 +529,64 @@ export default function AccountsHistory() {
           <h1 className="text-xl font-semibold tracking-tight text-foreground">
             {selectedAccount
               ? `${selectedAccount.account_name} — History`
-              : "Balance & Send History"}
+              : "Account History"}
           </h1>
           <p className="mt-1 text-xs text-muted-foreground">
-            {filteredHistory.length} balance changes · {filteredSends.length}{" "}
-            sends
+            {filteredHistory.length} balance changes ·{" "}
+            {filteredTransfers.length} transfers · {filteredSends.length} sends
             {selectedAccount && (
-              <span className="ml-1">for {selectedAccount.bank_name}</span>
+              <span className="ml-1 text-primary">
+                — {selectedAccount.bank_name}
+              </span>
             )}
           </p>
         </div>
-      </div>
 
-      {/* Account Filter Bar */}
-      <div className="flex flex-wrap items-center gap-2">
-        <button
-          onClick={() => handleAccountFilter("")}
-          className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${!selectedAccountId ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground hover:bg-accent hover:text-foreground"}`}
-        >
-          All Accounts
-        </button>
-        {accounts.map((acc) => (
+        {/* Account Dropdown Filter */}
+        <div className="relative">
           <button
-            key={acc.id}
-            onClick={() => handleAccountFilter(acc.id)}
-            className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${selectedAccountId === acc.id ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground hover:bg-accent hover:text-foreground"}`}
+            onClick={() => setDropdownOpen((p) => !p)}
+            className="flex items-center gap-2 rounded-lg border border-border bg-card px-3 py-2 text-xs font-medium text-foreground transition-colors hover:bg-accent"
           >
-            {acc.bank_name} — {acc.account_name}
+            {selectedAccount
+              ? `${selectedAccount.bank_name} — ${selectedAccount.account_name}`
+              : "All Accounts"}
+            <ChevronDown
+              className={`h-3.5 w-3.5 text-muted-foreground transition-transform ${dropdownOpen ? "rotate-180" : ""}`}
+            />
           </button>
-        ))}
-        {selectedAccountId && (
-          <button
-            onClick={() => handleAccountFilter("")}
-            className="flex items-center gap-1 rounded-lg bg-muted px-2.5 py-1.5 text-xs text-muted-foreground hover:text-foreground"
-          >
-            <X className="h-3 w-3" /> Clear
-          </button>
-        )}
+          {dropdownOpen && (
+            <div className="absolute right-0 top-full z-50 mt-1 min-w-56 rounded-lg border border-border bg-card shadow-elevation">
+              <button
+                onClick={() => handleAccountFilter("")}
+                className={`flex w-full items-center px-3 py-2.5 text-left text-xs font-medium transition-colors hover:bg-accent ${!selectedAccountId ? "text-primary" : "text-foreground"}`}
+              >
+                All Accounts
+              </button>
+              <div className="border-t border-border" />
+              {accounts.map((acc) => (
+                <button
+                  key={acc.id}
+                  onClick={() => handleAccountFilter(acc.id)}
+                  className={`flex w-full items-center justify-between px-3 py-2.5 text-left text-xs transition-colors hover:bg-accent ${selectedAccountId === acc.id ? "text-primary font-medium" : "text-foreground"}`}
+                >
+                  <span>
+                    {acc.bank_name} — {acc.account_name}
+                  </span>
+                  {selectedAccountId === acc.id && (
+                    <X
+                      className="h-3 w-3"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleAccountFilter("");
+                      }}
+                    />
+                  )}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Balance History */}
@@ -460,6 +594,11 @@ export default function AccountsHistory() {
         <div className="mb-4 flex items-center justify-between">
           <h3 className="text-sm font-medium text-foreground">
             Balance History
+            {filteredHistory.length > 0 && (
+              <span className="ml-2 rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+                {filteredHistory.length}
+              </span>
+            )}
           </h3>
           <div className="flex items-center gap-2">
             <div className="relative">
@@ -567,10 +706,126 @@ export default function AccountsHistory() {
         )}
       </div>
 
+      {/* Transfer History */}
+      <div className="rounded-lg bg-card p-5 shadow-stroke">
+        <div className="mb-4 flex items-center justify-between">
+          <h3 className="text-sm font-medium text-foreground">
+            Transfer History
+            {filteredTransfers.length > 0 && (
+              <span className="ml-2 rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+                {filteredTransfers.length}
+              </span>
+            )}
+          </h3>
+          <div className="flex items-center gap-2">
+            <div className="relative">
+              <Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+              <input
+                value={transferSearch}
+                onChange={(e) => setTransferSearch(e.target.value)}
+                placeholder="Search..."
+                className="rounded-md bg-muted py-1.5 pl-9 pr-3 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary"
+              />
+            </div>
+            <button
+              onClick={downloadTransfersCSV}
+              disabled={filteredTransfers.length === 0}
+              className="flex items-center gap-1.5 rounded-lg bg-muted px-3 py-2 text-xs font-medium text-foreground transition-colors hover:bg-accent disabled:opacity-40"
+            >
+              <Download className="h-3.5 w-3.5" /> CSV
+            </button>
+          </div>
+        </div>
+        {loading ? (
+          <div className="space-y-2">
+            {[1, 2, 3].map((i) => (
+              <div key={i} className="h-10 animate-pulse rounded bg-muted" />
+            ))}
+          </div>
+        ) : filteredTransfers.length === 0 ? (
+          <p className="py-8 text-center text-sm text-muted-foreground">
+            No transfers
+            {selectedAccount ? ` for ${selectedAccount.account_name}` : ""}
+          </p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left">
+              <thead>
+                <tr className="border-b border-border">
+                  {[
+                    "From",
+                    "To",
+                    "Amount Sent",
+                    "Amount Received",
+                    "Exchange Rate",
+                    "Note",
+                    "Date",
+                  ].map((h) => (
+                    <th
+                      key={h}
+                      className="pb-2 pr-4 text-[11px] font-medium uppercase tracking-wider text-muted-foreground"
+                    >
+                      {h}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {filteredTransfers.map((t) => (
+                  <tr
+                    key={t.id}
+                    className="border-b border-border/50 transition-colors hover:bg-accent/30"
+                  >
+                    <td className="py-2.5 pr-4 text-xs text-foreground">
+                      <p className="font-medium">{t.from_account_name}</p>
+                      <p className="text-muted-foreground">
+                        {t.from_bank_name}
+                      </p>
+                    </td>
+                    <td className="py-2.5 pr-4 text-xs text-foreground">
+                      <p className="font-medium">{t.to_account_name}</p>
+                      <p className="text-muted-foreground">{t.to_bank_name}</p>
+                    </td>
+                    <td className="py-2.5 pr-4 text-xs font-medium text-destructive">
+                      -{formatWithCurrency(t.amount, t.from_currency)}
+                    </td>
+                    <td className="py-2.5 pr-4 text-xs font-medium text-primary">
+                      +
+                      {formatWithCurrency(
+                        t.converted_amount || t.amount,
+                        t.to_currency,
+                      )}
+                    </td>
+                    <td className="py-2.5 pr-4 text-xs text-muted-foreground">
+                      {t.from_currency !== t.to_currency
+                        ? Number(t.exchange_rate).toFixed(4)
+                        : "—"}
+                    </td>
+                    <td className="py-2.5 pr-4 text-xs text-muted-foreground">
+                      {t.note || "—"}
+                    </td>
+                    <td className="py-2.5 pr-4 text-xs text-muted-foreground">
+                      {formatDate(t.transferred_at)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
       {/* Send History */}
       <div className="rounded-lg bg-card p-5 shadow-stroke">
         <div className="mb-4 flex items-center justify-between">
-          <h3 className="text-sm font-medium text-foreground">Send History</h3>
+          <h3 className="text-sm font-medium text-foreground">
+            Send History
+            {filteredSends.length > 0 && (
+              <span className="ml-2 rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+                {filteredSends.length}
+              </span>
+            )}
+          </h3>
           <div className="flex items-center gap-2">
             <div className="relative">
               <Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />

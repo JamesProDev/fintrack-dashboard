@@ -8,8 +8,6 @@ import {
   ChevronDown,
   Receipt,
   TrendingDown,
-  Calendar,
-  RefreshCw,
   Repeat,
 } from "lucide-react";
 import { supabase, getWorkspaceId } from "@/lib/supabase";
@@ -30,7 +28,7 @@ const CURRENCY_SYMBOLS: Record<string, string> = {
   AUD: "A$",
 };
 
-const CATEGORIES = [
+const DEFAULT_CATEGORIES = [
   "Food & Dining",
   "Transport",
   "Shopping",
@@ -57,6 +55,10 @@ const CATEGORY_COLORS: Record<string, string> = {
   "Fees & Charges": "bg-amber-500/10 text-amber-500",
   Other: "bg-muted text-muted-foreground",
 };
+
+function getCategoryColor(category: string): string {
+  return CATEGORY_COLORS[category] || "bg-primary/10 text-primary";
+}
 
 function formatWithCurrency(amount: number, currency: string): string {
   const symbol = CURRENCY_SYMBOLS[currency] || currency + " ";
@@ -103,6 +105,132 @@ interface RawExpense {
   checking_accounts: { account_name: string; bank_name: string } | null;
 }
 
+function Toggle({
+  enabled,
+  onToggle,
+  label,
+  sublabel,
+  color = "primary",
+}: {
+  enabled: boolean;
+  onToggle: () => void;
+  label: string;
+  sublabel?: string;
+  color?: "primary" | "indigo";
+}) {
+  const trackColor =
+    color === "indigo"
+      ? enabled
+        ? "bg-indigo-500"
+        : "bg-muted-foreground/25"
+      : enabled
+        ? "bg-primary"
+        : "bg-muted-foreground/25";
+  return (
+    <div className="flex items-center justify-between gap-4">
+      <div className="min-w-0">
+        <p className="text-xs font-medium text-foreground">{label}</p>
+        {sublabel && (
+          <p className="mt-0.5 text-[11px] text-muted-foreground">{sublabel}</p>
+        )}
+      </div>
+      <button
+        type="button"
+        onClick={onToggle}
+        className={`relative shrink-0 h-6 w-11 rounded-full transition-colors duration-200 focus:outline-none ${trackColor}`}
+        role="switch"
+        aria-checked={enabled}
+      >
+        <span
+          className={`absolute top-1 h-4 w-4 rounded-full bg-white shadow-sm transition-transform duration-200 ${enabled ? "translate-x-6" : "translate-x-1"}`}
+        />
+      </button>
+    </div>
+  );
+}
+
+function CategorySelector({
+  value,
+  onChange,
+  categories,
+}: {
+  value: string;
+  onChange: (val: string) => void;
+  categories: string[];
+}) {
+  const [mode, setMode] = useState<"select" | "new">("select");
+  const [newCatInput, setNewCatInput] = useState("");
+  const allCats = Array.from(
+    new Set([...DEFAULT_CATEGORIES, ...categories]),
+  ).sort();
+
+  useEffect(() => {
+    if (value && !allCats.includes(value)) {
+      setMode("new");
+      setNewCatInput(value);
+    }
+  }, []);
+
+  return (
+    <div className="space-y-2">
+      <div className="flex gap-2">
+        <button
+          type="button"
+          onClick={() => setMode("select")}
+          className={`flex-1 rounded-lg border py-2 text-xs font-medium transition-colors ${mode === "select" ? "border-primary bg-primary/10 text-primary" : "border-border bg-muted text-muted-foreground hover:bg-accent"}`}
+        >
+          Choose existing
+        </button>
+        <button
+          type="button"
+          onClick={() => setMode("new")}
+          className={`flex-1 rounded-lg border py-2 text-xs font-medium transition-colors ${mode === "new" ? "border-primary bg-primary/10 text-primary" : "border-border bg-muted text-muted-foreground hover:bg-accent"}`}
+        >
+          New category
+        </button>
+      </div>
+      {mode === "select" ? (
+        <div className="relative">
+          <select
+            value={value}
+            onChange={(e) => onChange(e.target.value)}
+            className="w-full appearance-none rounded-lg border border-border bg-muted px-3 py-2.5 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
+          >
+            <option value="">Select category</option>
+            {allCats.map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
+            ))}
+          </select>
+          <div className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground">
+            <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
+              <path
+                d="M2 4l4 4 4-4"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          </div>
+        </div>
+      ) : (
+        <input
+          type="text"
+          value={newCatInput}
+          onChange={(e) => {
+            setNewCatInput(e.target.value);
+            onChange(e.target.value);
+          }}
+          placeholder="e.g. Gym, Insurance, etc."
+          className="w-full rounded-lg border border-border bg-muted px-3 py-2.5 text-sm text-foreground placeholder:text-muted-foreground/50 focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
+        />
+      )}
+    </div>
+  );
+}
+
 function Modal({
   children,
   onClose,
@@ -139,6 +267,7 @@ function Modal({
 export default function Expenses() {
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [accounts, setAccounts] = useState<CheckingAccount[]>([]);
+  const [categories, setCategories] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [addModal, setAddModal] = useState(false);
   const [deleteConfirm, setDeleteConfirm] = useState<string | null>(null);
@@ -156,12 +285,11 @@ export default function Expenses() {
   const [form, setForm] = useState({
     account_id: "",
     amount: "",
-    category: "Other",
+    category: "",
     description: "",
     expense_date: new Date().toISOString().split("T")[0],
     deduct_from_balance: false,
     is_recurring: false,
-    recurrence_interval: "monthly",
   });
 
   const userId = getUserId();
@@ -179,6 +307,35 @@ export default function Expenses() {
     document.addEventListener("mousedown", handleClickOutside);
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
+
+  const fetchCategories = useCallback(async () => {
+    if (!workspaceId) return;
+    const { data } = await supabase
+      .from("expense_categories")
+      .select("name")
+      .eq("workspace_id", workspaceId)
+      .order("name", { ascending: true });
+    setCategories((data || []).map((c: { name: string }) => c.name));
+  }, [workspaceId]);
+
+  const saveNewCategory = useCallback(
+    async (name: string) => {
+      if (!workspaceId || !name.trim()) return;
+      const allKnown = Array.from(
+        new Set([...DEFAULT_CATEGORIES, ...categories]),
+      );
+      if (allKnown.includes(name.trim())) return;
+      await supabase
+        .from("expense_categories")
+        .upsert(
+          { workspace_id: workspaceId, name: name.trim() },
+          { onConflict: "workspace_id,name" },
+        )
+        .select();
+      fetchCategories();
+    },
+    [workspaceId, categories, fetchCategories],
+  );
 
   const fetchAccounts = useCallback(async () => {
     if (!workspaceId) return;
@@ -218,17 +375,24 @@ export default function Expenses() {
     useCallback(() => {
       fetchExpenses();
       fetchAccounts();
-    }, [fetchExpenses, fetchAccounts]),
+      fetchCategories();
+    }, [fetchExpenses, fetchAccounts, fetchCategories]),
   );
+
   useEffect(() => {
     fetchExpenses();
     fetchAccounts();
-  }, [fetchExpenses, fetchAccounts]);
+    fetchCategories();
+  }, [fetchExpenses, fetchAccounts, fetchCategories]);
 
   const handleAdd = async () => {
     if (!userId || !workspaceId) return;
     if (!form.amount || parseFloat(form.amount) <= 0) {
       toast.error("Enter a valid amount");
+      return;
+    }
+    if (!form.category.trim()) {
+      toast.error("Select or enter a category");
       return;
     }
     if (!form.expense_date) {
@@ -260,7 +424,6 @@ export default function Expenses() {
         setSaving(false);
         return;
       }
-
       await supabase.from("checking_history").insert({
         account_id: form.account_id,
         user_id: userId,
@@ -272,18 +435,20 @@ export default function Expenses() {
       });
     }
 
+    await saveNewCategory(form.category);
+
     const { error } = await supabase.from("expenses").insert({
       workspace_id: workspaceId,
       user_id: userId,
       account_id: form.account_id || null,
       amount: parseFloat(form.amount),
       currency: selectedAccount?.currency || "USD",
-      category: form.category,
+      category: form.category.trim(),
       description: form.description.trim() || null,
       expense_date: form.expense_date,
       deduct_from_balance: form.deduct_from_balance,
       is_recurring: form.is_recurring,
-      recurrence_interval: form.is_recurring ? form.recurrence_interval : null,
+      recurrence_interval: form.is_recurring ? "monthly" : null,
       added_by_name: getFullName(),
     });
 
@@ -307,15 +472,15 @@ export default function Expenses() {
     setForm({
       account_id: "",
       amount: "",
-      category: "Other",
+      category: "",
       description: "",
       expense_date: new Date().toISOString().split("T")[0],
       deduct_from_balance: false,
       is_recurring: false,
-      recurrence_interval: "monthly",
     });
     fetchExpenses();
     fetchAccounts();
+    fetchCategories();
     setSaving(false);
   };
 
@@ -330,7 +495,6 @@ export default function Expenses() {
     fetchExpenses();
   };
 
-  // Filters
   const filteredExpenses = expenses.filter((e) => {
     const matchesSearch =
       !search ||
@@ -351,7 +515,6 @@ export default function Expenses() {
     return matchesSearch && matchesCategory && matchesAccount && matchesMonth;
   });
 
-  // Summary
   const now = new Date();
   const currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
   const thisMonthExpenses = expenses.filter((e) =>
@@ -366,28 +529,37 @@ export default function Expenses() {
     0,
   );
 
-  // Category breakdown for filtered
-  const categoryBreakdown = CATEGORIES.map((cat) => ({
-    category: cat,
-    total: filteredExpenses
-      .filter((e) => e.category === cat)
-      .reduce((sum, e) => sum + Number(e.amount), 0),
-    count: filteredExpenses.filter((e) => e.category === cat).length,
-  }))
+  const allCategories = Array.from(
+    new Set([
+      ...DEFAULT_CATEGORIES,
+      ...categories,
+      ...expenses.map((e) => e.category),
+    ]),
+  ).sort();
+
+  const categoryBreakdown = allCategories
+    .map((cat) => ({
+      category: cat,
+      total: filteredExpenses
+        .filter((e) => e.category === cat)
+        .reduce((sum, e) => sum + Number(e.amount), 0),
+      count: filteredExpenses.filter((e) => e.category === cat).length,
+    }))
     .filter((c) => c.total > 0)
     .sort((a, b) => b.total - a.total);
 
   const topCategory =
     thisMonthExpenses.length > 0
-      ? CATEGORIES.map((cat) => ({
-          cat,
-          total: thisMonthExpenses
-            .filter((e) => e.category === cat)
-            .reduce((s, e) => s + Number(e.amount), 0),
-        })).sort((a, b) => b.total - a.total)[0]?.cat
+      ? allCategories
+          .map((cat) => ({
+            cat,
+            total: thisMonthExpenses
+              .filter((e) => e.category === cat)
+              .reduce((s, e) => s + Number(e.amount), 0),
+          }))
+          .sort((a, b) => b.total - a.total)[0]?.cat
       : null;
 
-  // Generate month options (last 12 months)
   const monthOptions = Array.from({ length: 12 }, (_, i) => {
     const d = new Date();
     d.setMonth(d.getMonth() - i);
@@ -421,7 +593,7 @@ export default function Expenses() {
       e.amount.toFixed(2),
       e.currency,
       e.deduct_from_balance ? "Yes" : "No",
-      e.is_recurring ? `Yes (${e.recurrence_interval})` : "No",
+      e.is_recurring ? "Monthly" : "No",
       e.added_by_name || "—",
     ]);
     const csv = [headers, ...rows]
@@ -569,7 +741,7 @@ export default function Expenses() {
             <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary/10">
               <Repeat className="h-4 w-4 text-primary" />
             </div>
-            <p className="text-xs text-muted-foreground">Recurring</p>
+            <p className="text-xs text-muted-foreground">Recurring Monthly</p>
           </div>
           <p className="text-2xl font-bold text-foreground">
             {expenses.filter((e) => e.is_recurring).length}
@@ -585,7 +757,7 @@ export default function Expenses() {
         <div className="rounded-lg bg-card p-5 shadow-stroke">
           <h3 className="mb-4 text-sm font-medium text-foreground">
             Breakdown
-            <span className="ml-2 text-[11px] text-muted-foreground font-normal">
+            <span className="ml-2 text-[11px] font-normal text-muted-foreground">
               {filterMonth
                 ? monthOptions.find((m) => m.val === filterMonth)?.label
                 : "All time"}
@@ -600,7 +772,7 @@ export default function Expenses() {
                   <div className="flex items-center justify-between mb-1">
                     <div className="flex items-center gap-2">
                       <span
-                        className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${CATEGORY_COLORS[c.category]}`}
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${getCategoryColor(c.category)}`}
                       >
                         {c.category}
                       </span>
@@ -689,7 +861,7 @@ export default function Expenses() {
                 />
               </button>
               {categoryDropdownOpen && (
-                <div className="absolute right-0 top-full z-50 mt-1 min-w-44 rounded-lg border border-border bg-card shadow-elevation">
+                <div className="absolute right-0 top-full z-50 mt-1 min-w-48 rounded-lg border border-border bg-card shadow-elevation max-h-56 overflow-y-auto">
                   <button
                     onClick={() => {
                       setFilterCategory("all");
@@ -700,17 +872,17 @@ export default function Expenses() {
                     All Categories
                   </button>
                   <div className="border-t border-border" />
-                  {CATEGORIES.map((cat, i) => (
+                  {allCategories.map((cat, i) => (
                     <button
                       key={cat}
                       onClick={() => {
                         setFilterCategory(cat);
                         setCategoryDropdownOpen(false);
                       }}
-                      className={`flex w-full items-center gap-2 px-3 py-2.5 text-left text-xs transition-colors hover:bg-accent ${i === CATEGORIES.length - 1 ? "rounded-b-lg" : ""} ${filterCategory === cat ? "text-primary font-medium" : "text-foreground"}`}
+                      className={`flex w-full items-center gap-2 px-3 py-2.5 text-left text-xs transition-colors hover:bg-accent ${i === allCategories.length - 1 ? "rounded-b-lg" : ""} ${filterCategory === cat ? "text-primary font-medium" : "text-foreground"}`}
                     >
                       <span
-                        className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${CATEGORY_COLORS[cat]}`}
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${getCategoryColor(cat)}`}
                       >
                         {cat}
                       </span>
@@ -745,7 +917,6 @@ export default function Expenses() {
                 </svg>
               </div>
             </div>
-            {/* Downloads */}
             <button
               onClick={downloadCSV}
               disabled={filteredExpenses.length === 0}
@@ -821,19 +992,15 @@ export default function Expenses() {
                     </td>
                     <td className="py-2.5 pr-4">
                       <span
-                        className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${CATEGORY_COLORS[e.category]}`}
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${getCategoryColor(e.category)}`}
                       >
                         {e.category}
                       </span>
                     </td>
                     <td className="py-2.5 pr-4 text-xs text-muted-foreground whitespace-nowrap">
-                      {e.account ? (
-                        <span>
-                          {e.account.bank_name} — {e.account.account_name}
-                        </span>
-                      ) : (
-                        "—"
-                      )}
+                      {e.account
+                        ? `${e.account.bank_name} — ${e.account.account_name}`
+                        : "—"}
                     </td>
                     <td className="py-2.5 pr-4 text-xs font-semibold text-destructive whitespace-nowrap">
                       -{formatWithCurrency(e.amount, e.currency)}
@@ -848,8 +1015,7 @@ export default function Expenses() {
                     <td className="py-2.5 pr-4">
                       {e.is_recurring ? (
                         <span className="flex items-center gap-1 text-[10px] font-medium text-indigo-400">
-                          <Repeat className="h-3 w-3" />
-                          {e.recurrence_interval}
+                          <Repeat className="h-3 w-3" /> Monthly
                         </span>
                       ) : (
                         <span className="text-[10px] text-muted-foreground">
@@ -898,6 +1064,7 @@ export default function Expenses() {
       {addModal && (
         <Modal onClose={() => setAddModal(false)} title="Add Expense">
           <div className="space-y-4">
+            {/* Account */}
             <div>
               <label className="mb-1.5 block text-xs font-medium text-muted-foreground">
                 Account (optional)
@@ -931,6 +1098,8 @@ export default function Expenses() {
                 </div>
               </div>
             </div>
+
+            {/* Amount */}
             <div>
               <label className="mb-1.5 block text-xs font-medium text-muted-foreground">
                 Amount {selectedAccount ? `(${selectedAccount.currency})` : ""}
@@ -949,7 +1118,7 @@ export default function Expenses() {
                 form.amount &&
                 parseFloat(form.amount) > 0 && (
                   <p className="mt-1 text-[11px] text-muted-foreground">
-                    Account balance:{" "}
+                    Available:{" "}
                     {formatWithCurrency(
                       selectedAccount.balance,
                       selectedAccount.currency,
@@ -957,37 +1126,20 @@ export default function Expenses() {
                   </p>
                 )}
             </div>
+
+            {/* Category */}
             <div>
               <label className="mb-1.5 block text-xs font-medium text-muted-foreground">
                 Category
               </label>
-              <div className="relative">
-                <select
-                  value={form.category}
-                  onChange={(e) =>
-                    setForm((p) => ({ ...p, category: e.target.value }))
-                  }
-                  className="w-full appearance-none rounded-lg border border-border bg-muted px-3 py-2.5 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
-                >
-                  {CATEGORIES.map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </select>
-                <div className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground">
-                  <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
-                    <path
-                      d="M2 4l4 4 4-4"
-                      stroke="currentColor"
-                      strokeWidth="1.5"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                  </svg>
-                </div>
-              </div>
+              <CategorySelector
+                value={form.category}
+                onChange={(val) => setForm((p) => ({ ...p, category: val }))}
+                categories={categories}
+              />
             </div>
+
+            {/* Description */}
             <div>
               <label className="mb-1.5 block text-xs font-medium text-muted-foreground">
                 Description (optional)
@@ -1002,6 +1154,8 @@ export default function Expenses() {
                 className="w-full rounded-lg border border-border bg-muted px-3 py-2.5 text-sm text-foreground placeholder:text-muted-foreground/50 focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
               />
             </div>
+
+            {/* Date */}
             <div>
               <label className="mb-1.5 block text-xs font-medium text-muted-foreground">
                 Date
@@ -1015,99 +1169,55 @@ export default function Expenses() {
                 className="w-full rounded-lg border border-border bg-muted px-3 py-2.5 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
               />
             </div>
-            {/* Deduct Toggle */}
-            {form.account_id && (
-              <div
-                className={`rounded-lg border px-3 py-3 transition-colors ${form.deduct_from_balance ? "border-primary/30 bg-primary/5" : "border-border bg-muted/40"}`}
-              >
-                <div className="flex items-center justify-between">
-                  <div>
-                    <p className="text-xs font-medium text-foreground">
-                      Deduct from account balance
-                    </p>
-                    <p className="text-[11px] text-muted-foreground">
-                      Will subtract amount from selected account
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() =>
+
+            {/* Toggles */}
+            <div className="rounded-lg border border-border bg-muted/40 divide-y divide-border overflow-hidden">
+              {/* Deduct toggle — only show if account selected */}
+              {form.account_id && (
+                <div className="px-4 py-3">
+                  <Toggle
+                    enabled={form.deduct_from_balance}
+                    onToggle={() =>
                       setForm((p) => ({
                         ...p,
                         deduct_from_balance: !p.deduct_from_balance,
                       }))
                     }
-                    className={`relative h-5 w-9 rounded-full transition-colors ${form.deduct_from_balance ? "bg-primary" : "bg-muted-foreground/30"}`}
-                  >
-                    <span
-                      className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-transform ${form.deduct_from_balance ? "translate-x-4" : "translate-x-0.5"}`}
-                    />
-                  </button>
-                </div>
-              </div>
-            )}
-            {/* Recurring Toggle */}
-            <div
-              className={`rounded-lg border px-3 py-3 transition-colors ${form.is_recurring ? "border-indigo-500/30 bg-indigo-500/5" : "border-border bg-muted/40"}`}
-            >
-              <div className="flex items-center justify-between">
-                <div>
-                  <p className="text-xs font-medium text-foreground">
-                    Recurring expense
-                  </p>
-                  <p className="text-[11px] text-muted-foreground">
-                    Mark this as a repeating expense
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setForm((p) => ({ ...p, is_recurring: !p.is_recurring }))
-                  }
-                  className={`relative h-5 w-9 rounded-full transition-colors ${form.is_recurring ? "bg-indigo-500" : "bg-muted-foreground/30"}`}
-                >
-                  <span
-                    className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-transform ${form.is_recurring ? "translate-x-4" : "translate-x-0.5"}`}
+                    label="Deduct from account"
+                    sublabel="Subtracts amount from selected account balance"
                   />
-                </button>
-              </div>
-              {form.is_recurring && (
-                <div className="mt-3">
-                  <div className="relative">
-                    <select
-                      value={form.recurrence_interval}
-                      onChange={(e) =>
-                        setForm((p) => ({
-                          ...p,
-                          recurrence_interval: e.target.value,
-                        }))
-                      }
-                      className="w-full appearance-none rounded-lg border border-border bg-muted px-3 py-2 text-xs text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
-                    >
-                      <option value="weekly">Weekly</option>
-                      <option value="monthly">Monthly</option>
-                      <option value="yearly">Yearly</option>
-                    </select>
-                    <div className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground">
-                      <svg
-                        width="10"
-                        height="10"
-                        viewBox="0 0 12 12"
-                        fill="none"
-                      >
-                        <path
-                          d="M2 4l4 4 4-4"
-                          stroke="currentColor"
-                          strokeWidth="1.5"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                        />
-                      </svg>
-                    </div>
-                  </div>
                 </div>
               )}
+              {/* Recurring toggle */}
+              <div className="px-4 py-3">
+                <Toggle
+                  enabled={form.is_recurring}
+                  onToggle={() =>
+                    setForm((p) => ({ ...p, is_recurring: !p.is_recurring }))
+                  }
+                  label="Recurring monthly"
+                  sublabel="Auto-deducts on the same date every month"
+                  color="indigo"
+                />
+              </div>
             </div>
+
+            {/* Info box when recurring is on */}
+            {form.is_recurring && (
+              <div className="rounded-lg border border-indigo-500/20 bg-indigo-500/5 px-3 py-2.5">
+                <p className="text-[11px] text-indigo-400">
+                  This expense will automatically repeat on day{" "}
+                  {form.expense_date
+                    ? new Date(form.expense_date).getUTCDate()
+                    : "—"}{" "}
+                  of every month via the scheduler.
+                  {form.deduct_from_balance && form.account_id
+                    ? " Balance will be deducted automatically."
+                    : ""}
+                </p>
+              </div>
+            )}
+
             <button
               onClick={handleAdd}
               disabled={saving}
@@ -1123,7 +1233,7 @@ export default function Expenses() {
       {deleteConfirm && (
         <Modal onClose={() => setDeleteConfirm(null)} title="Delete Expense">
           <p className="text-sm text-muted-foreground">
-            Are you sure you want to delete this expense? This cannot be undone.
+            Are you sure you want to delete this expense?
           </p>
           <p className="mt-1 text-[11px] text-amber-500">
             Note: if balance was deducted when adding, it will NOT be refunded

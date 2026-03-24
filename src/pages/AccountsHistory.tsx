@@ -1,8 +1,9 @@
 import { useState, useEffect, useCallback } from "react";
-import { Download, FileText, Search } from "lucide-react";
+import { Download, FileText, Search, X } from "lucide-react";
 import { supabase, getWorkspaceId } from "@/lib/supabase";
 import { formatDate } from "@/lib/format";
 import { useRealtimeSync } from "@/hooks/useRealtimeSync";
+import { useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 
 const CURRENCY_SYMBOLS: Record<string, string> = {
@@ -39,6 +40,7 @@ function StatusBadge({ status }: { status: string }) {
 
 interface HistoryRow {
   id: string;
+  account_id: string;
   account_name: string;
   bank_name: string;
   old_balance: number;
@@ -51,6 +53,7 @@ interface HistoryRow {
 
 interface SendRow {
   id: string;
+  from_account_id: string;
   from_account_name: string;
   from_bank_name: string;
   recipient_name: string;
@@ -62,8 +65,15 @@ interface SendRow {
   sent_at: string;
 }
 
+interface AccountBasic {
+  id: string;
+  account_name: string;
+  bank_name: string;
+}
+
 interface RawHistoryRow {
   id: string;
+  account_id: string;
   old_balance: number;
   new_balance: number;
   change_reason: string | null;
@@ -78,6 +88,7 @@ interface RawHistoryRow {
 
 interface RawSendRow {
   id: string;
+  from_account_id: string;
   recipient_name: string;
   recipient_bank: string;
   amount: number;
@@ -89,12 +100,27 @@ interface RawSendRow {
 }
 
 export default function AccountsHistory() {
+  const [searchParams, setSearchParams] = useSearchParams();
   const [history, setHistory] = useState<HistoryRow[]>([]);
   const [sends, setSends] = useState<SendRow[]>([]);
+  const [accounts, setAccounts] = useState<AccountBasic[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [sendSearch, setSendSearch] = useState("");
+  const [selectedAccountId, setSelectedAccountId] = useState<string>(
+    searchParams.get("account") || "",
+  );
   const workspaceId = getWorkspaceId();
+
+  const fetchAccounts = useCallback(async () => {
+    if (!workspaceId) return;
+    const { data } = await supabase
+      .from("checking_accounts")
+      .select("id, account_name, bank_name")
+      .eq("workspace_id", workspaceId)
+      .order("bank_name", { ascending: true });
+    setAccounts((data || []) as AccountBasic[]);
+  }, [workspaceId]);
 
   const fetchHistory = useCallback(async () => {
     if (!workspaceId) {
@@ -122,6 +148,7 @@ export default function AccountsHistory() {
           .filter((h) => h.checking_accounts !== null)
           .map((h) => ({
             id: h.id,
+            account_id: h.account_id,
             account_name: h.checking_accounts?.account_name || "—",
             bank_name: h.checking_accounts?.bank_name || "—",
             old_balance: h.old_balance,
@@ -138,6 +165,7 @@ export default function AccountsHistory() {
       setSends(
         ((sendsRes.data as RawSendRow[]) || []).map((s) => ({
           id: s.id,
+          from_account_id: s.from_account_id,
           from_account_name: s.from?.account_name || "—",
           from_bank_name: s.from?.bank_name || "—",
           recipient_name: s.recipient_name,
@@ -161,26 +189,50 @@ export default function AccountsHistory() {
   );
 
   useEffect(() => {
+    fetchAccounts();
     fetchHistory();
-  }, [fetchHistory]);
+  }, [fetchAccounts, fetchHistory]);
 
-  const filteredHistory = history.filter(
-    (h) =>
+  // Sync URL param to state
+  useEffect(() => {
+    const paramAccount = searchParams.get("account") || "";
+    setSelectedAccountId(paramAccount);
+  }, [searchParams]);
+
+  const handleAccountFilter = (id: string) => {
+    setSelectedAccountId(id);
+    if (id) {
+      setSearchParams({ account: id });
+    } else {
+      setSearchParams({});
+    }
+  };
+
+  const selectedAccount = accounts.find((a) => a.id === selectedAccountId);
+
+  const filteredHistory = history.filter((h) => {
+    const matchesAccount =
+      !selectedAccountId || h.account_id === selectedAccountId;
+    const matchesSearch =
       !search ||
       h.account_name.toLowerCase().includes(search.toLowerCase()) ||
       h.bank_name.toLowerCase().includes(search.toLowerCase()) ||
       h.change_reason.toLowerCase().includes(search.toLowerCase()) ||
-      (h.updated_by_name || "").toLowerCase().includes(search.toLowerCase()),
-  );
+      (h.updated_by_name || "").toLowerCase().includes(search.toLowerCase());
+    return matchesAccount && matchesSearch;
+  });
 
-  const filteredSends = sends.filter(
-    (s) =>
+  const filteredSends = sends.filter((s) => {
+    const matchesAccount =
+      !selectedAccountId || s.from_account_id === selectedAccountId;
+    const matchesSearch =
       !sendSearch ||
       s.recipient_name.toLowerCase().includes(sendSearch.toLowerCase()) ||
       s.recipient_bank.toLowerCase().includes(sendSearch.toLowerCase()) ||
       s.from_account_name.toLowerCase().includes(sendSearch.toLowerCase()) ||
-      s.status.toLowerCase().includes(sendSearch.toLowerCase()),
-  );
+      s.status.toLowerCase().includes(sendSearch.toLowerCase());
+    return matchesAccount && matchesSearch;
+  });
 
   const downloadHistoryCSV = () => {
     const headers = [
@@ -287,7 +339,7 @@ export default function AccountsHistory() {
     </style></head><body>
     <div class="header">
       <div class="logo"><div class="logo-icon">F</div><span class="logo-text">FinTrack</span></div>
-      <div class="report-meta"><div class="report-title">Balance History Report</div>
+      <div class="report-meta"><div class="report-title">Balance History Report${selectedAccount ? ` — ${selectedAccount.account_name}` : ""}</div>
       <div>Generated: ${new Date().toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" })}</div>
       <div>${filteredHistory.length} records</div></div>
     </div>
@@ -339,7 +391,7 @@ export default function AccountsHistory() {
     </style></head><body>
     <div class="header">
       <div class="logo"><div class="logo-icon">F</div><span class="logo-text">FinTrack</span></div>
-      <div class="report-meta"><div class="report-title">Send History Report</div>
+      <div class="report-meta"><div class="report-title">Send History Report${selectedAccount ? ` — ${selectedAccount.account_name}` : ""}</div>
       <div>Generated: ${new Date().toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" })}</div>
       <div>${filteredSends.length} records</div></div>
     </div>
@@ -362,15 +414,48 @@ export default function AccountsHistory() {
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-xl font-semibold tracking-tight text-foreground">
-            Balance & Send History
+            {selectedAccount
+              ? `${selectedAccount.account_name} — History`
+              : "Balance & Send History"}
           </h1>
           <p className="mt-1 text-xs text-muted-foreground">
             {filteredHistory.length} balance changes · {filteredSends.length}{" "}
             sends
+            {selectedAccount && (
+              <span className="ml-1">for {selectedAccount.bank_name}</span>
+            )}
           </p>
         </div>
       </div>
 
+      {/* Account Filter Bar */}
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          onClick={() => handleAccountFilter("")}
+          className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${!selectedAccountId ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground hover:bg-accent hover:text-foreground"}`}
+        >
+          All Accounts
+        </button>
+        {accounts.map((acc) => (
+          <button
+            key={acc.id}
+            onClick={() => handleAccountFilter(acc.id)}
+            className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${selectedAccountId === acc.id ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground hover:bg-accent hover:text-foreground"}`}
+          >
+            {acc.bank_name} — {acc.account_name}
+          </button>
+        ))}
+        {selectedAccountId && (
+          <button
+            onClick={() => handleAccountFilter("")}
+            className="flex items-center gap-1 rounded-lg bg-muted px-2.5 py-1.5 text-xs text-muted-foreground hover:text-foreground"
+          >
+            <X className="h-3 w-3" /> Clear
+          </button>
+        )}
+      </div>
+
+      {/* Balance History */}
       <div className="rounded-lg bg-card p-5 shadow-stroke">
         <div className="mb-4 flex items-center justify-between">
           <h3 className="text-sm font-medium text-foreground">
@@ -410,7 +495,8 @@ export default function AccountsHistory() {
           </div>
         ) : filteredHistory.length === 0 ? (
           <p className="py-8 text-center text-sm text-muted-foreground">
-            No balance history yet
+            No balance history
+            {selectedAccount ? ` for ${selectedAccount.account_name}` : ""}
           </p>
         ) : (
           <div className="overflow-x-auto">
@@ -481,6 +567,7 @@ export default function AccountsHistory() {
         )}
       </div>
 
+      {/* Send History */}
       <div className="rounded-lg bg-card p-5 shadow-stroke">
         <div className="mb-4 flex items-center justify-between">
           <h3 className="text-sm font-medium text-foreground">Send History</h3>
@@ -518,7 +605,8 @@ export default function AccountsHistory() {
           </div>
         ) : filteredSends.length === 0 ? (
           <p className="py-8 text-center text-sm text-muted-foreground">
-            No sends yet
+            No sends
+            {selectedAccount ? ` for ${selectedAccount.account_name}` : ""}
           </p>
         ) : (
           <div className="overflow-x-auto">

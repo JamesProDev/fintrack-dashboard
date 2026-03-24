@@ -28,19 +28,7 @@ const CURRENCY_SYMBOLS: Record<string, string> = {
   AUD: "A$",
 };
 
-const DEFAULT_CATEGORIES = [
-  "Food & Dining",
-  "Transport",
-  "Shopping",
-  "Bills & Utilities",
-  "Subscriptions",
-  "Rent",
-  "Medical",
-  "Travel",
-  "Entertainment",
-  "Fees & Charges",
-  "Other",
-];
+const DEFAULT_CATEGORIES = ["Subscriptions"];
 
 const CATEGORY_COLORS: Record<string, string> = {
   "Food & Dining": "bg-orange-500/10 text-orange-400",
@@ -142,7 +130,7 @@ function Toggle({
         aria-checked={enabled}
       >
         <span
-          className={`absolute top-1 h-4 w-4 rounded-full bg-white shadow-sm transition-transform duration-200 ${enabled ? "translate-x-6" : "translate-x-1"}`}
+          className={`absolute top-[4px] left-[4px] h-[16px] w-[16px] rounded-full bg-white shadow-sm transition-transform duration-200 ${enabled ? "translate-x-[20px]" : "translate-x-0"}`}
         />
       </button>
     </div>

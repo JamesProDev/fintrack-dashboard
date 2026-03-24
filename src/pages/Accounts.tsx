@@ -10,6 +10,7 @@ import {
   Send,
   History,
   ExternalLink,
+  Building,
 } from "lucide-react";
 import { supabase, getWorkspaceId } from "@/lib/supabase";
 import { getUserId, getFullName } from "@/lib/auth";
@@ -32,6 +33,8 @@ const CURRENCY_SYMBOLS: Record<string, string> = {
   CAD: "CA$",
   AUD: "A$",
 };
+
+const DEFAULT_BANKS = ["SLASH", "WIO", "RELAY", "MERCURY"];
 
 async function fetchExchangeRates(): Promise<Record<string, number>> {
   try {
@@ -65,9 +68,92 @@ interface AccountHistoryEntry {
 
 type HistoryFilter = "all" | "balance" | "transfer" | "send";
 
+function BankSelector({
+  value,
+  onChange,
+  banks,
+}: {
+  value: string;
+  onChange: (val: string) => void;
+  banks: string[];
+}) {
+  const [mode, setMode] = useState<"select" | "new">("select");
+  const [newBankInput, setNewBankInput] = useState("");
+
+  const allBanks = Array.from(new Set([...DEFAULT_BANKS, ...banks])).sort();
+
+  useEffect(() => {
+    if (value && !allBanks.includes(value)) {
+      setMode("new");
+      setNewBankInput(value);
+    }
+  }, []);
+
+  return (
+    <div className="space-y-2">
+      <div className="flex gap-2">
+        <button
+          type="button"
+          onClick={() => setMode("select")}
+          className={`flex-1 rounded-lg border py-2 text-xs font-medium transition-colors ${mode === "select" ? "border-primary bg-primary/10 text-primary" : "border-border bg-muted text-muted-foreground hover:bg-accent"}`}
+        >
+          Choose existing
+        </button>
+        <button
+          type="button"
+          onClick={() => setMode("new")}
+          className={`flex-1 rounded-lg border py-2 text-xs font-medium transition-colors ${mode === "new" ? "border-primary bg-primary/10 text-primary" : "border-border bg-muted text-muted-foreground hover:bg-accent"}`}
+        >
+          New bank
+        </button>
+      </div>
+      {mode === "select" ? (
+        <div className="relative">
+          <select
+            value={value}
+            onChange={(e) => onChange(e.target.value)}
+            className="w-full appearance-none rounded-lg border border-border bg-muted px-3 py-2.5 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
+          >
+            <option value="">Select bank</option>
+            {allBanks.map((b) => (
+              <option key={b} value={b}>
+                {b}
+              </option>
+            ))}
+          </select>
+          <div className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground">
+            <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
+              <path
+                d="M2 4l4 4 4-4"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          </div>
+        </div>
+      ) : (
+        <input
+          type="text"
+          value={newBankInput}
+          onChange={(e) => {
+            setNewBankInput(e.target.value);
+            onChange(e.target.value);
+          }}
+          placeholder="e.g. Deutsche Bank"
+          className="w-full rounded-lg border border-border bg-muted px-3 py-2.5 text-sm text-foreground placeholder:text-muted-foreground/50 focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
+        />
+      )}
+    </div>
+  );
+}
+
 export default function Accounts() {
   const navigate = useNavigate();
   const [accounts, setAccounts] = useState<CheckingAccount[]>([]);
+  const [banks, setBanks] = useState<string[]>([]);
+  const [bankFilter, setBankFilter] = useState<string>("all");
   const [loading, setLoading] = useState(true);
   const [editModal, setEditModal] = useState<CheckingAccount | null>(null);
   const [addModal, setAddModal] = useState(false);
@@ -85,6 +171,7 @@ export default function Accounts() {
   const [historyFilter, setHistoryFilter] = useState<HistoryFilter>("all");
   const [newBalance, setNewBalance] = useState("");
   const [newAccountName, setNewAccountName] = useState("");
+  const [newBankName, setNewBankName] = useState("");
   const [balanceNote, setBalanceNote] = useState("");
   const [saving, setSaving] = useState(false);
   const [rates, setRates] = useState<Record<string, number>>({
@@ -118,6 +205,36 @@ export default function Accounts() {
   const userId = getUserId();
   const workspaceId = getWorkspaceId();
 
+  const fetchBanks = useCallback(async () => {
+    if (!workspaceId) return;
+    const { data } = await supabase
+      .from("bank_names")
+      .select("name")
+      .eq("workspace_id", workspaceId)
+      .order("name", { ascending: true });
+    setBanks((data || []).map((b: { name: string }) => b.name));
+  }, [workspaceId]);
+
+  const saveNewBank = useCallback(
+    async (bankName: string) => {
+      if (!workspaceId || !bankName.trim()) return;
+      const allKnown = Array.from(new Set([...DEFAULT_BANKS, ...banks]));
+      if (allKnown.includes(bankName.trim())) return;
+      await supabase
+        .from("bank_names")
+        .upsert(
+          {
+            workspace_id: workspaceId,
+            name: bankName.trim(),
+          },
+          { onConflict: "workspace_id,name" },
+        )
+        .select();
+      fetchBanks();
+    },
+    [workspaceId, banks, fetchBanks],
+  );
+
   const fetchAccounts = useCallback(async () => {
     if (!workspaceId) {
       setLoading(false);
@@ -129,7 +246,7 @@ export default function Accounts() {
       .select("*")
       .eq("workspace_id", workspaceId)
       .eq("is_active", true)
-      .order("created_at", { ascending: false });
+      .order("bank_name", { ascending: true });
     if (error) toast.error("Failed to load accounts: " + error.message);
     else setAccounts(data || []);
     setLoading(false);
@@ -138,13 +255,15 @@ export default function Accounts() {
   useRealtimeSync(
     useCallback(() => {
       fetchAccounts();
-    }, [fetchAccounts]),
+      fetchBanks();
+    }, [fetchAccounts, fetchBanks]),
   );
 
   useEffect(() => {
     fetchAccounts();
+    fetchBanks();
     fetchExchangeRates().then(setRates);
-  }, [fetchAccounts]);
+  }, [fetchAccounts, fetchBanks]);
 
   const fetchAccountHistory = useCallback(async (acc: CheckingAccount) => {
     setHistoryLoading(true);
@@ -257,6 +376,14 @@ export default function Accounts() {
     setHistoryLoading(false);
   }, []);
 
+  const uniqueBanks = Array.from(
+    new Set(accounts.map((a) => a.bank_name)),
+  ).sort();
+  const filteredAccounts =
+    bankFilter === "all"
+      ? accounts
+      : accounts.filter((a) => a.bank_name === bankFilter);
+
   const totalInUSD = accounts.reduce((sum, acc) => {
     const rate = rates[acc.currency || "USD"] || 1;
     return sum + acc.balance / rate;
@@ -272,6 +399,7 @@ export default function Accounts() {
       return;
     }
     setSaving(true);
+    await saveNewBank(newAccount.bank_name);
     const { error } = await supabase.from("checking_accounts").insert({
       user_id: userId,
       workspace_id: workspaceId,
@@ -300,6 +428,7 @@ export default function Accounts() {
         notes: "",
       });
       fetchAccounts();
+      fetchBanks();
     }
     setSaving(false);
   };
@@ -310,10 +439,13 @@ export default function Accounts() {
     const newBal = parseFloat(newBalance);
     const oldBal = editModal.balance;
     const balanceChanged = newBalance !== "" && newBal !== oldBal;
-    const nameChanged = newAccountName !== editModal.account_name;
+    const nameChanged =
+      newAccountName !== editModal.account_name ||
+      newBankName !== editModal.bank_name;
 
     const updates: Record<string, string | number> = {};
     if (newAccountName.trim()) updates.account_name = newAccountName.trim();
+    if (newBankName.trim()) updates.bank_name = newBankName.trim();
     if (newBalance !== "") updates.balance = newBal;
 
     const { error } = await supabase
@@ -327,6 +459,8 @@ export default function Accounts() {
       setSaving(false);
       return;
     }
+
+    if (newBankName.trim()) await saveNewBank(newBankName.trim());
 
     if (balanceChanged) {
       await supabase.from("checking_history").insert({
@@ -347,10 +481,12 @@ export default function Accounts() {
 
     if (nameChanged || balanceChanged) toast.success("Account updated");
     fetchAccounts();
+    fetchBanks();
     setSaving(false);
     setEditModal(null);
     setNewBalance("");
     setNewAccountName("");
+    setNewBankName("");
     setBalanceNote("");
   };
 
@@ -432,6 +568,26 @@ export default function Accounts() {
       setSaving(false);
       return;
     }
+    await supabase.from("checking_history").insert([
+      {
+        account_id: fromAccount.id,
+        user_id: userId,
+        old_balance: fromAccount.balance,
+        new_balance: newFromBalance,
+        change_reason: `Transfer to ${toAccount.account_name} — ${toAccount.bank_name}`,
+        updated_by_name: getFullName(),
+        recorded_at: new Date().toISOString(),
+      },
+      {
+        account_id: toAccount.id,
+        user_id: userId,
+        old_balance: toAccount.balance,
+        new_balance: newToBalance,
+        change_reason: `Transfer from ${fromAccount.account_name} — ${fromAccount.bank_name}`,
+        updated_by_name: getFullName(),
+        recorded_at: new Date().toISOString(),
+      },
+    ]);
     await supabase.from("account_transfers").insert({
       user_id: userId,
       workspace_id: workspaceId,
@@ -508,6 +664,15 @@ export default function Accounts() {
       setSaving(false);
       return;
     }
+    await supabase.from("checking_history").insert({
+      account_id: fromAccount.id,
+      user_id: userId,
+      old_balance: fromAccount.balance,
+      new_balance: updatedBalance,
+      change_reason: `Send Money — ${send.recipient_name} at ${send.recipient_bank}`,
+      updated_by_name: getFullName(),
+      recorded_at: new Date().toISOString(),
+    });
     await supabase.from("account_sends").insert({
       user_id: userId,
       workspace_id: workspaceId,
@@ -562,23 +727,24 @@ export default function Accounts() {
   }
   const sendFromAcc = accounts.find((a) => a.id === send.from_account_id);
   const sendAmount = parseFloat(send.amount) || 0;
-
   const filteredHistory = historyEntries
     .filter((e) => historyFilter === "all" || e.type === historyFilter)
     .slice(0, 4);
-
   const typeLabel: Record<HistoryFilter, string> = {
     all: "All",
     balance: "Balance",
     transfer: "Transfers",
     send: "Sends",
   };
-
   const typeBadge: Record<string, string> = {
     balance: "bg-indigo-500/10 text-indigo-400",
     transfer: "bg-amber-500/10 text-amber-500",
     send: "bg-primary/10 text-primary",
   };
+
+  const allBanksForSelector = Array.from(
+    new Set([...DEFAULT_BANKS, ...banks]),
+  ).sort();
 
   return (
     <div className="space-y-6">
@@ -623,13 +789,37 @@ export default function Accounts() {
         </div>
       </div>
 
+      {/* Bank Filter */}
+      {uniqueBanks.length > 1 && (
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={() => setBankFilter("all")}
+            className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${bankFilter === "all" ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground hover:bg-accent hover:text-foreground"}`}
+          >
+            <Building className="h-3 w-3" /> All Banks
+          </button>
+          {uniqueBanks.map((bank) => (
+            <button
+              key={bank}
+              onClick={() => setBankFilter(bankFilter === bank ? "all" : bank)}
+              className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${bankFilter === bank ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground hover:bg-accent hover:text-foreground"}`}
+            >
+              {bank}
+              <span className="ml-1.5 opacity-70">
+                ({accounts.filter((a) => a.bank_name === bank).length})
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
+
       {loading ? (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
           {[1, 2, 3].map((i) => (
             <div key={i} className="h-48 animate-pulse rounded-lg bg-muted" />
           ))}
         </div>
-      ) : accounts.length === 0 ? (
+      ) : filteredAccounts.length === 0 ? (
         <EmptyState
           icon={Wallet}
           title="No checking accounts yet"
@@ -644,111 +834,94 @@ export default function Accounts() {
           }
         />
       ) : (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {accounts.map((acc) => (
-            <div
-              key={acc.id}
-              className="rounded-lg bg-card p-5 shadow-stroke transition-shadow hover:shadow-elevation"
-            >
-              <button
-                onClick={() => setDetailModal(acc)}
-                className="flex w-full items-start justify-between text-left"
-              >
-                <div>
-                  <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-                    {acc.bank_name}
-                  </p>
-                  <p className="mt-0.5 text-sm text-foreground">
-                    {acc.account_name}
-                  </p>
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
-                    {acc.currency || "USD"}
-                  </span>
-                  <span className="rounded-full bg-indigo-500/10 px-2 py-0.5 text-[11px] font-medium text-indigo-400">
-                    {acc.account_type || "checking"}
-                  </span>
-                  <ChevronRight className="h-3.5 w-3.5 text-muted-foreground" />
-                </div>
-              </button>
-              <p className="mt-4 text-2xl font-semibold tracking-tight text-foreground">
-                {formatWithCurrency(acc.balance, acc.currency || "USD")}
-              </p>
-              <p className="mt-0.5 text-xs text-muted-foreground">
-                ≈ $
-                {(
-                  acc.balance / (rates[acc.currency || "USD"] || 1)
-                ).toLocaleString("en-US", {
-                  minimumFractionDigits: 2,
-                  maximumFractionDigits: 2,
-                })}{" "}
-                USD
-              </p>
-              <div className="mt-3 flex items-end gap-[2px] h-6">
-                {[40, 42, 41, 44, 43, 45, 44, 46, 45, 47].map((v, i) => (
-                  <div
-                    key={i}
-                    className="flex-1 rounded-sm bg-indigo-500/20"
-                    style={{ height: `${(v / 47) * 100}%` }}
-                  />
-                ))}
-              </div>
-              <div className="mt-2 space-y-0.5">
-                <p className="text-[11px] text-muted-foreground">
-                  Created:{" "}
-                  <span className="text-foreground">
-                    {formatDate(acc.created_at)}
-                  </span>
-                </p>
-                {acc.updated_at && acc.updated_at !== acc.created_at && (
-                  <p className="text-[11px] text-muted-foreground">
-                    Last updated:{" "}
-                    <span className="text-primary">
-                      {formatDate(acc.updated_at)}
+        <div className="space-y-6">
+          {bankFilter === "all" ? (
+            uniqueBanks.map((bank) => {
+              const bankAccounts = accounts.filter((a) => a.bank_name === bank);
+              const bankTotal = bankAccounts.reduce(
+                (sum, acc) =>
+                  sum + acc.balance / (rates[acc.currency || "USD"] || 1),
+                0,
+              );
+              return (
+                <div key={bank}>
+                  <div className="mb-3 flex items-center gap-2">
+                    <div className="flex h-6 w-6 items-center justify-center rounded-md bg-indigo-500/10">
+                      <Building className="h-3.5 w-3.5 text-indigo-400" />
+                    </div>
+                    <h3 className="text-sm font-semibold text-foreground">
+                      {bank}
+                    </h3>
+                    <span className="text-[11px] text-muted-foreground">
+                      {bankAccounts.length} account
+                      {bankAccounts.length !== 1 ? "s" : ""}
                     </span>
-                  </p>
-                )}
-              </div>
-              <div className="mt-4 flex gap-2">
-                <button
-                  onClick={() => {
+                    <span className="ml-auto text-xs font-medium text-primary">
+                      $
+                      {bankTotal.toLocaleString("en-US", {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2,
+                      })}{" "}
+                      USD
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+                    {bankAccounts.map((acc) => (
+                      <AccountCard
+                        key={acc.id}
+                        acc={acc}
+                        rates={rates}
+                        onEdit={() => {
+                          setEditModal(acc);
+                          setNewBalance(acc.balance.toString());
+                          setNewAccountName(acc.account_name);
+                          setNewBankName(acc.bank_name);
+                        }}
+                        onHistory={() => {
+                          setHistoryModal(acc);
+                          setHistoryFilter("all");
+                          fetchAccountHistory(acc);
+                        }}
+                        onSend={() => {
+                          setSend((p) => ({ ...p, from_account_id: acc.id }));
+                          setSendModal(true);
+                        }}
+                        onDelete={() => setDeleteConfirm(acc.id)}
+                        onDetail={() => setDetailModal(acc)}
+                      />
+                    ))}
+                  </div>
+                </div>
+              );
+            })
+          ) : (
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+              {filteredAccounts.map((acc) => (
+                <AccountCard
+                  key={acc.id}
+                  acc={acc}
+                  rates={rates}
+                  onEdit={() => {
                     setEditModal(acc);
                     setNewBalance(acc.balance.toString());
                     setNewAccountName(acc.account_name);
+                    setNewBankName(acc.bank_name);
                   }}
-                  className="flex flex-1 items-center justify-center gap-1.5 rounded-md bg-muted py-2 text-xs font-medium text-foreground transition-colors hover:bg-accent"
-                >
-                  <Pencil className="h-3 w-3" /> Edit
-                </button>
-                <button
-                  onClick={() => {
+                  onHistory={() => {
                     setHistoryModal(acc);
                     setHistoryFilter("all");
                     fetchAccountHistory(acc);
                   }}
-                  className="flex items-center justify-center rounded-md bg-muted px-3 py-2 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-                >
-                  <History className="h-3 w-3" />
-                </button>
-                <button
-                  onClick={() => {
+                  onSend={() => {
                     setSend((p) => ({ ...p, from_account_id: acc.id }));
                     setSendModal(true);
                   }}
-                  className="flex items-center justify-center rounded-md bg-muted px-3 py-2 text-xs text-indigo-400 transition-colors hover:bg-indigo-500/10"
-                >
-                  <Send className="h-3 w-3" />
-                </button>
-                <button
-                  onClick={() => setDeleteConfirm(acc.id)}
-                  className="flex items-center justify-center rounded-md bg-muted px-3 py-2 text-xs text-destructive transition-colors hover:bg-destructive/10"
-                >
-                  <Trash2 className="h-3 w-3" />
-                </button>
-              </div>
+                  onDelete={() => setDeleteConfirm(acc.id)}
+                  onDetail={() => setDetailModal(acc)}
+                />
+              ))}
             </div>
-          ))}
+          )}
         </div>
       )}
 
@@ -783,7 +956,6 @@ export default function Accounts() {
                 View all <ExternalLink className="h-3 w-3" />
               </button>
             </div>
-
             {historyLoading ? (
               <div className="space-y-2">
                 {[1, 2, 3, 4].map((i) => (
@@ -826,7 +998,6 @@ export default function Accounts() {
                 ))}
               </div>
             )}
-
             <button
               onClick={() => {
                 setHistoryModal(null);
@@ -917,6 +1088,7 @@ export default function Accounts() {
                   setEditModal(detailModal);
                   setNewBalance(detailModal.balance.toString());
                   setNewAccountName(detailModal.account_name);
+                  setNewBankName(detailModal.bank_name);
                 }}
                 className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-muted py-2.5 text-xs font-medium text-foreground transition-colors hover:bg-accent"
               >
@@ -1086,15 +1258,7 @@ export default function Accounts() {
                     key={s}
                     type="button"
                     onClick={() => setSend((p) => ({ ...p, status: s }))}
-                    className={`flex-1 rounded-lg border py-2 text-xs font-medium capitalize transition-colors ${
-                      send.status === s
-                        ? s === "sent"
-                          ? "border-primary bg-primary/10 text-primary"
-                          : s === "declined"
-                            ? "border-destructive bg-destructive/10 text-destructive"
-                            : "border-amber-500 bg-amber-500/10 text-amber-500"
-                        : "border-border bg-muted text-muted-foreground hover:bg-accent"
-                    }`}
+                    className={`flex-1 rounded-lg border py-2 text-xs font-medium capitalize transition-colors ${send.status === s ? (s === "sent" ? "border-primary bg-primary/10 text-primary" : s === "declined" ? "border-destructive bg-destructive/10 text-destructive" : "border-amber-500 bg-amber-500/10 text-amber-500") : "border-border bg-muted text-muted-foreground hover:bg-accent"}`}
                   >
                     {s}
                   </button>
@@ -1289,6 +1453,7 @@ export default function Accounts() {
             setEditModal(null);
             setNewBalance("");
             setNewAccountName("");
+            setNewBankName("");
             setBalanceNote("");
           }}
           title="Edit Account"
@@ -1305,11 +1470,15 @@ export default function Accounts() {
                 )}
               </p>
             </div>
-            <div className="rounded-lg border border-border bg-muted/40 px-3 py-2.5">
-              <p className="text-[11px] text-muted-foreground">Bank Name</p>
-              <p className="mt-0.5 text-sm font-semibold text-foreground">
-                {editModal.bank_name}
-              </p>
+            <div>
+              <label className="mb-1.5 block text-xs font-medium text-muted-foreground">
+                Bank Name
+              </label>
+              <BankSelector
+                value={newBankName}
+                onChange={setNewBankName}
+                banks={allBanksForSelector}
+              />
             </div>
             <div>
               <label className="mb-1.5 block text-xs font-medium text-muted-foreground">
@@ -1361,51 +1530,46 @@ export default function Accounts() {
       {addModal && (
         <Modal onClose={() => setAddModal(false)} title="Add Checking Account">
           <div className="space-y-4">
-            {(
-              [
-                {
-                  label: "Bank Name",
-                  key: "bank_name",
-                  type: "text",
-                  placeholder: "e.g. Deutsche Bank",
-                },
-                {
-                  label: "Account Name",
-                  key: "account_name",
-                  type: "text",
-                  placeholder: "e.g. Main Account",
-                },
-                {
-                  label: "Current Balance",
-                  key: "balance",
-                  type: "number",
-                  placeholder: "e.g. 5000.00",
-                },
-              ] as {
-                label: string;
-                key: keyof typeof newAccount;
-                type: string;
-                placeholder: string;
-              }[]
-            ).map((field) => (
-              <div key={field.key}>
-                <label className="mb-1.5 block text-xs font-medium text-muted-foreground">
-                  {field.label}
-                </label>
-                <input
-                  type={field.type}
-                  value={newAccount[field.key]}
-                  placeholder={field.placeholder}
-                  onChange={(e) =>
-                    setNewAccount((p) => ({
-                      ...p,
-                      [field.key]: e.target.value,
-                    }))
-                  }
-                  className="w-full rounded-lg border border-border bg-muted px-3 py-2.5 text-sm text-foreground placeholder:text-muted-foreground/50 focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
-                />
-              </div>
-            ))}
+            <div>
+              <label className="mb-1.5 block text-xs font-medium text-muted-foreground">
+                Bank Name
+              </label>
+              <BankSelector
+                value={newAccount.bank_name}
+                onChange={(val) =>
+                  setNewAccount((p) => ({ ...p, bank_name: val }))
+                }
+                banks={allBanksForSelector}
+              />
+            </div>
+            <div>
+              <label className="mb-1.5 block text-xs font-medium text-muted-foreground">
+                Account Name
+              </label>
+              <input
+                type="text"
+                value={newAccount.account_name}
+                placeholder="e.g. Main Account"
+                onChange={(e) =>
+                  setNewAccount((p) => ({ ...p, account_name: e.target.value }))
+                }
+                className="w-full rounded-lg border border-border bg-muted px-3 py-2.5 text-sm text-foreground placeholder:text-muted-foreground/50 focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
+              />
+            </div>
+            <div>
+              <label className="mb-1.5 block text-xs font-medium text-muted-foreground">
+                Current Balance
+              </label>
+              <input
+                type="number"
+                value={newAccount.balance}
+                placeholder="e.g. 5000.00"
+                onChange={(e) =>
+                  setNewAccount((p) => ({ ...p, balance: e.target.value }))
+                }
+                className="w-full rounded-lg border border-border bg-muted px-3 py-2.5 text-sm text-foreground placeholder:text-muted-foreground/50 focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
+              />
+            </div>
             <div>
               <label className="mb-1.5 block text-xs font-medium text-muted-foreground">
                 Account Type
@@ -1519,6 +1683,107 @@ export default function Accounts() {
           </div>
         </Modal>
       )}
+    </div>
+  );
+}
+
+function AccountCard({
+  acc,
+  rates,
+  onEdit,
+  onHistory,
+  onSend,
+  onDelete,
+  onDetail,
+}: {
+  acc: CheckingAccount;
+  rates: Record<string, number>;
+  onEdit: () => void;
+  onHistory: () => void;
+  onSend: () => void;
+  onDelete: () => void;
+  onDetail: () => void;
+}) {
+  return (
+    <div className="rounded-lg bg-card p-5 shadow-stroke transition-shadow hover:shadow-elevation">
+      <button
+        onClick={onDetail}
+        className="flex w-full items-start justify-between text-left"
+      >
+        <div>
+          <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
+            {acc.bank_name}
+          </p>
+          <p className="mt-0.5 text-sm text-foreground">{acc.account_name}</p>
+        </div>
+        <div className="flex items-center gap-2">
+          <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+            {acc.currency || "USD"}
+          </span>
+          <span className="rounded-full bg-indigo-500/10 px-2 py-0.5 text-[11px] font-medium text-indigo-400">
+            {acc.account_type || "checking"}
+          </span>
+          <ChevronRight className="h-3.5 w-3.5 text-muted-foreground" />
+        </div>
+      </button>
+      <p className="mt-4 text-2xl font-semibold tracking-tight text-foreground">
+        {formatWithCurrency(acc.balance, acc.currency || "USD")}
+      </p>
+      <p className="mt-0.5 text-xs text-muted-foreground">
+        ≈ $
+        {(acc.balance / (rates[acc.currency || "USD"] || 1)).toLocaleString(
+          "en-US",
+          { minimumFractionDigits: 2, maximumFractionDigits: 2 },
+        )}{" "}
+        USD
+      </p>
+      <div className="mt-3 flex items-end gap-[2px] h-6">
+        {[40, 42, 41, 44, 43, 45, 44, 46, 45, 47].map((v, i) => (
+          <div
+            key={i}
+            className="flex-1 rounded-sm bg-indigo-500/20"
+            style={{ height: `${(v / 47) * 100}%` }}
+          />
+        ))}
+      </div>
+      <div className="mt-2 space-y-0.5">
+        <p className="text-[11px] text-muted-foreground">
+          Created:{" "}
+          <span className="text-foreground">{formatDate(acc.created_at)}</span>
+        </p>
+        {acc.updated_at && acc.updated_at !== acc.created_at && (
+          <p className="text-[11px] text-muted-foreground">
+            Last updated:{" "}
+            <span className="text-primary">{formatDate(acc.updated_at)}</span>
+          </p>
+        )}
+      </div>
+      <div className="mt-4 flex gap-2">
+        <button
+          onClick={onEdit}
+          className="flex flex-1 items-center justify-center gap-1.5 rounded-md bg-muted py-2 text-xs font-medium text-foreground transition-colors hover:bg-accent"
+        >
+          <Pencil className="h-3 w-3" /> Edit
+        </button>
+        <button
+          onClick={onHistory}
+          className="flex items-center justify-center rounded-md bg-muted px-3 py-2 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+        >
+          <History className="h-3 w-3" />
+        </button>
+        <button
+          onClick={onSend}
+          className="flex items-center justify-center rounded-md bg-muted px-3 py-2 text-xs text-indigo-400 transition-colors hover:bg-indigo-500/10"
+        >
+          <Send className="h-3 w-3" />
+        </button>
+        <button
+          onClick={onDelete}
+          className="flex items-center justify-center rounded-md bg-muted px-3 py-2 text-xs text-destructive transition-colors hover:bg-destructive/10"
+        >
+          <Trash2 className="h-3 w-3" />
+        </button>
+      </div>
     </div>
   );
 }

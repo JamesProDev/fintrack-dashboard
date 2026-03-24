@@ -844,6 +844,7 @@ export default function Dashboard() {
 
   return (
     <div className="space-y-6">
+      {/* Header */}
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-xl font-semibold tracking-tight text-foreground">
@@ -868,6 +869,64 @@ export default function Dashboard() {
           />{" "}
           Refresh
         </button>
+      </div>
+
+      {/* Quick Actions */}
+      <div className="rounded-lg bg-card p-4 shadow-stroke">
+        <div className="flex flex-wrap gap-2">
+          {[
+            {
+              label: "Add Account",
+              icon: Wallet,
+              modal: "account" as const,
+              color: "bg-indigo-500/10 text-indigo-400 hover:bg-indigo-500/20",
+            },
+            {
+              label: "Add Savings",
+              icon: Landmark,
+              modal: "savings" as const,
+              color: "bg-primary/10 text-primary hover:bg-primary/20",
+            },
+            {
+              label: "Add Stock",
+              icon: TrendingUp,
+              modal: "stock" as const,
+              color: "bg-amber-500/10 text-amber-500 hover:bg-amber-500/20",
+            },
+            {
+              label: "Add Crypto",
+              icon: Bitcoin,
+              modal: "crypto" as const,
+              color: "bg-orange-500/10 text-orange-500 hover:bg-orange-500/20",
+            },
+            {
+              label: "Transfer",
+              icon: ArrowLeftRight,
+              modal: "transfer" as const,
+              color: "bg-muted text-foreground hover:bg-accent",
+            },
+            {
+              label: "Notifications",
+              icon: Bell,
+              modal: null as null,
+              color: "bg-muted text-foreground hover:bg-accent",
+              nav: "/notifications",
+            },
+          ].map((action) => (
+            <button
+              key={action.label}
+              onClick={() =>
+                action.modal
+                  ? setActiveModal(action.modal)
+                  : navigate("/notifications")
+              }
+              className={`flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-medium transition-colors ${action.color}`}
+            >
+              <action.icon className="h-3.5 w-3.5" />
+              {action.label}
+            </button>
+          ))}
+        </div>
       </div>
 
       {/* Net Worth Banner */}
@@ -1279,67 +1338,6 @@ export default function Dashboard() {
               ))}
             </div>
           )}
-        </div>
-      </div>
-
-      {/* Quick Actions */}
-      <div className="rounded-lg bg-card p-5 shadow-stroke">
-        <h3 className="mb-3 text-sm font-medium text-foreground">
-          Quick Actions
-        </h3>
-        <div className="flex flex-wrap gap-2">
-          {[
-            {
-              label: "Add Account",
-              icon: Wallet,
-              modal: "account" as const,
-              color: "bg-indigo-500/10 text-indigo-400 hover:bg-indigo-500/20",
-            },
-            {
-              label: "Add Savings",
-              icon: Landmark,
-              modal: "savings" as const,
-              color: "bg-primary/10 text-primary hover:bg-primary/20",
-            },
-            {
-              label: "Add Stock",
-              icon: TrendingUp,
-              modal: "stock" as const,
-              color: "bg-amber-500/10 text-amber-500 hover:bg-amber-500/20",
-            },
-            {
-              label: "Add Crypto",
-              icon: Bitcoin,
-              modal: "crypto" as const,
-              color: "bg-orange-500/10 text-orange-500 hover:bg-orange-500/20",
-            },
-            {
-              label: "Transfer",
-              icon: ArrowLeftRight,
-              modal: "transfer" as const,
-              color: "bg-muted text-foreground hover:bg-accent",
-            },
-            {
-              label: "Notifications",
-              icon: Bell,
-              modal: null as null,
-              color: "bg-muted text-foreground hover:bg-accent",
-              nav: "/notifications",
-            },
-          ].map((action) => (
-            <button
-              key={action.label}
-              onClick={() =>
-                action.modal
-                  ? setActiveModal(action.modal)
-                  : navigate("/notifications")
-              }
-              className={`flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-medium transition-colors ${action.color}`}
-            >
-              <action.icon className="h-3.5 w-3.5" />
-              {action.label}
-            </button>
-          ))}
         </div>
       </div>
 

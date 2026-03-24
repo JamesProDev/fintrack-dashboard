@@ -16,6 +16,7 @@ import {
   ChevronDown,
   ChevronRight,
   CheckSquare,
+  Building2,
 } from "lucide-react";
 import { supabase, getWorkspaceId } from "@/lib/supabase";
 import { logout, getEmail, getFullName } from "@/lib/auth";
@@ -32,6 +33,7 @@ const navItems = [
     ],
   },
   { title: "Savings", url: "/savings", icon: Landmark },
+  { title: "Real Estate", url: "/real-estate", icon: Building2 },
   { title: "Stocks", url: "/stocks", icon: TrendingUp },
   { title: "Crypto", url: "/crypto", icon: Bitcoin },
   { title: "Markets", url: "/markets", icon: LineChart },
@@ -134,7 +136,10 @@ export function AppSidebar() {
 
       <nav className="flex-1 space-y-0.5 overflow-y-auto px-3 pt-2">
         {navItems.map((item) => {
-          const active = location.pathname === item.url;
+          const active =
+            location.pathname === item.url ||
+            (item.url === "/real-estate" &&
+              location.pathname.startsWith("/real-estate"));
           const hasChildren = item.children && item.children.length > 0;
           const isParentActive =
             hasChildren && location.pathname.startsWith(item.url);

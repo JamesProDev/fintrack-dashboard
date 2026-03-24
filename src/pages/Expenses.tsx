@@ -391,38 +391,6 @@ export default function Expenses() {
 
     const selectedAccount = accounts.find((a) => a.id === form.account_id);
 
-    if (form.deduct_from_balance && form.account_id && selectedAccount) {
-      if (selectedAccount.balance < parseFloat(form.amount)) {
-        toast.error(
-          `Insufficient balance. Available: ${formatWithCurrency(selectedAccount.balance, selectedAccount.currency)}`,
-        );
-        setSaving(false);
-        return;
-      }
-      const newBalance = parseFloat(
-        (selectedAccount.balance - parseFloat(form.amount)).toFixed(2),
-      );
-      const { error: deductError } = await supabase
-        .from("checking_accounts")
-        .update({ balance: newBalance })
-        .eq("id", form.account_id)
-        .eq("workspace_id", workspaceId);
-      if (deductError) {
-        toast.error("Failed to deduct balance: " + deductError.message);
-        setSaving(false);
-        return;
-      }
-      await supabase.from("checking_history").insert({
-        account_id: form.account_id,
-        user_id: userId,
-        old_balance: selectedAccount.balance,
-        new_balance: newBalance,
-        change_reason: `Expense — ${form.description || form.category}`,
-        updated_by_name: getFullName(),
-        recorded_at: new Date().toISOString(),
-      });
-    }
-
     await saveNewCategory(form.category);
 
     const { error } = await supabase.from("expenses").insert({

@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import {
   Plus,
   Wallet,
@@ -10,7 +10,7 @@ import {
   Send,
   History,
   ExternalLink,
-  Building,
+  ChevronDown,
 } from "lucide-react";
 import { supabase, getWorkspaceId } from "@/lib/supabase";
 import { getUserId, getFullName } from "@/lib/auth";
@@ -79,7 +79,6 @@ function BankSelector({
 }) {
   const [mode, setMode] = useState<"select" | "new">("select");
   const [newBankInput, setNewBankInput] = useState("");
-
   const allBanks = Array.from(new Set([...DEFAULT_BANKS, ...banks])).sort();
 
   useEffect(() => {
@@ -154,6 +153,8 @@ export default function Accounts() {
   const [accounts, setAccounts] = useState<CheckingAccount[]>([]);
   const [banks, setBanks] = useState<string[]>([]);
   const [bankFilter, setBankFilter] = useState<string>("all");
+  const [filterDropdownOpen, setFilterDropdownOpen] = useState(false);
+  const filterRef = useRef<HTMLDivElement>(null);
   const [loading, setLoading] = useState(true);
   const [editModal, setEditModal] = useState<CheckingAccount | null>(null);
   const [addModal, setAddModal] = useState(false);
@@ -205,6 +206,17 @@ export default function Accounts() {
   const userId = getUserId();
   const workspaceId = getWorkspaceId();
 
+  // Close filter dropdown when clicking outside
+  useEffect(() => {
+    function handleClickOutside(e: MouseEvent) {
+      if (filterRef.current && !filterRef.current.contains(e.target as Node)) {
+        setFilterDropdownOpen(false);
+      }
+    }
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => document.removeEventListener("mousedown", handleClickOutside);
+  }, []);
+
   const fetchBanks = useCallback(async () => {
     if (!workspaceId) return;
     const { data } = await supabase
@@ -223,10 +235,7 @@ export default function Accounts() {
       await supabase
         .from("bank_names")
         .upsert(
-          {
-            workspace_id: workspaceId,
-            name: bankName.trim(),
-          },
+          { workspace_id: workspaceId, name: bankName.trim() },
           { onConflict: "workspace_id,name" },
         )
         .select();
@@ -258,7 +267,6 @@ export default function Accounts() {
       fetchBanks();
     }, [fetchAccounts, fetchBanks]),
   );
-
   useEffect(() => {
     fetchAccounts();
     fetchBanks();
@@ -269,7 +277,6 @@ export default function Accounts() {
     setHistoryLoading(true);
     setHistoryEntries([]);
     const entries: AccountHistoryEntry[] = [];
-
     const [balanceRes, transferRes, sendRes] = await Promise.all([
       supabase
         .from("checking_history")
@@ -292,7 +299,6 @@ export default function Accounts() {
         .order("sent_at", { ascending: false })
         .limit(10),
     ]);
-
     if (!balanceRes.error) {
       (balanceRes.data || []).forEach(
         (h: {
@@ -315,7 +321,6 @@ export default function Accounts() {
         },
       );
     }
-
     if (!transferRes.error) {
       (transferRes.data || []).forEach(
         (t: {
@@ -345,7 +350,6 @@ export default function Accounts() {
         },
       );
     }
-
     if (!sendRes.error) {
       (sendRes.data || []).forEach(
         (s: {
@@ -368,7 +372,6 @@ export default function Accounts() {
         },
       );
     }
-
     entries.sort(
       (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime(),
     );
@@ -383,11 +386,14 @@ export default function Accounts() {
     bankFilter === "all"
       ? accounts
       : accounts.filter((a) => a.bank_name === bankFilter);
-
-  const totalInUSD = accounts.reduce((sum, acc) => {
-    const rate = rates[acc.currency || "USD"] || 1;
-    return sum + acc.balance / rate;
-  }, 0);
+  const totalInUSD = accounts.reduce(
+    (sum, acc) => sum + acc.balance / (rates[acc.currency || "USD"] || 1),
+    0,
+  );
+  const filteredTotal = filteredAccounts.reduce(
+    (sum, acc) => sum + acc.balance / (rates[acc.currency || "USD"] || 1),
+    0,
+  );
 
   const handleAddAccount = async () => {
     if (!userId || !workspaceId) {
@@ -442,43 +448,39 @@ export default function Accounts() {
     const nameChanged =
       newAccountName !== editModal.account_name ||
       newBankName !== editModal.bank_name;
-
     const updates: Record<string, string | number> = {};
     if (newAccountName.trim()) updates.account_name = newAccountName.trim();
     if (newBankName.trim()) updates.bank_name = newBankName.trim();
     if (newBalance !== "") updates.balance = newBal;
-
     const { error } = await supabase
       .from("checking_accounts")
       .update(updates)
       .eq("id", editModal.id)
       .eq("workspace_id", workspaceId);
-
     if (error) {
       toast.error("Failed to update account: " + error.message);
       setSaving(false);
       return;
     }
-
     if (newBankName.trim()) await saveNewBank(newBankName.trim());
-
     if (balanceChanged) {
-      await supabase.from("checking_history").insert({
-        account_id: editModal.id,
-        user_id: userId,
-        old_balance: oldBal,
-        new_balance: newBal,
-        change_reason: balanceNote || "Manual update",
-        updated_by_name: getFullName(),
-        recorded_at: new Date().toISOString(),
-      });
+      await supabase
+        .from("checking_history")
+        .insert({
+          account_id: editModal.id,
+          user_id: userId,
+          old_balance: oldBal,
+          new_balance: newBal,
+          change_reason: balanceNote || "Manual update",
+          updated_by_name: getFullName(),
+          recorded_at: new Date().toISOString(),
+        });
       notify.checkingUpdated(
         newAccountName || editModal.account_name,
         oldBal,
         newBal,
       );
     }
-
     if (nameChanged || balanceChanged) toast.success("Account updated");
     fetchAccounts();
     fetchBanks();
@@ -588,27 +590,31 @@ export default function Accounts() {
         recorded_at: new Date().toISOString(),
       },
     ]);
-    await supabase.from("account_transfers").insert({
-      user_id: userId,
-      workspace_id: workspaceId,
-      from_account_id: fromAccount.id,
-      to_account_id: toAccount.id,
-      amount,
-      from_currency: fromAccount.currency || "USD",
-      to_currency: toAccount.currency || "USD",
-      exchange_rate: exchangeRate,
-      converted_amount: convertedAmount,
-      note: transfer.note || null,
-      transferred_at: new Date().toISOString(),
-    });
-    await supabase.from("notifications").insert({
-      user_id: userId,
-      workspace_id: workspaceId,
-      title: "Money Transferred",
-      message: `${formatWithCurrency(amount, fromAccount.currency || "USD")} transferred from ${fromAccount.account_name} to ${toAccount.account_name}.`,
-      type: "success",
-      is_read: false,
-    });
+    await supabase
+      .from("account_transfers")
+      .insert({
+        user_id: userId,
+        workspace_id: workspaceId,
+        from_account_id: fromAccount.id,
+        to_account_id: toAccount.id,
+        amount,
+        from_currency: fromAccount.currency || "USD",
+        to_currency: toAccount.currency || "USD",
+        exchange_rate: exchangeRate,
+        converted_amount: convertedAmount,
+        note: transfer.note || null,
+        transferred_at: new Date().toISOString(),
+      });
+    await supabase
+      .from("notifications")
+      .insert({
+        user_id: userId,
+        workspace_id: workspaceId,
+        title: "Money Transferred",
+        message: `${formatWithCurrency(amount, fromAccount.currency || "USD")} transferred from ${fromAccount.account_name} to ${toAccount.account_name}.`,
+        type: "success",
+        is_read: false,
+      });
     toast.success(
       `Transferred ${formatWithCurrency(amount, fromAccount.currency || "USD")} to ${toAccount.account_name}`,
     );
@@ -664,35 +670,41 @@ export default function Accounts() {
       setSaving(false);
       return;
     }
-    await supabase.from("checking_history").insert({
-      account_id: fromAccount.id,
-      user_id: userId,
-      old_balance: fromAccount.balance,
-      new_balance: updatedBalance,
-      change_reason: `Send Money — ${send.recipient_name} at ${send.recipient_bank}`,
-      updated_by_name: getFullName(),
-      recorded_at: new Date().toISOString(),
-    });
-    await supabase.from("account_sends").insert({
-      user_id: userId,
-      workspace_id: workspaceId,
-      from_account_id: fromAccount.id,
-      recipient_bank: send.recipient_bank,
-      recipient_name: send.recipient_name,
-      amount,
-      currency: fromAccount.currency || "USD",
-      note: send.note || null,
-      status: send.status,
-      sent_at: new Date().toISOString(),
-    });
-    await supabase.from("notifications").insert({
-      user_id: userId,
-      workspace_id: workspaceId,
-      title: "Money Sent",
-      message: `${formatWithCurrency(amount, fromAccount.currency || "USD")} sent to ${send.recipient_name} at ${send.recipient_bank} from ${fromAccount.account_name}. Status: ${send.status}.`,
-      type: "info",
-      is_read: false,
-    });
+    await supabase
+      .from("checking_history")
+      .insert({
+        account_id: fromAccount.id,
+        user_id: userId,
+        old_balance: fromAccount.balance,
+        new_balance: updatedBalance,
+        change_reason: `Send Money — ${send.recipient_name} at ${send.recipient_bank}`,
+        updated_by_name: getFullName(),
+        recorded_at: new Date().toISOString(),
+      });
+    await supabase
+      .from("account_sends")
+      .insert({
+        user_id: userId,
+        workspace_id: workspaceId,
+        from_account_id: fromAccount.id,
+        recipient_bank: send.recipient_bank,
+        recipient_name: send.recipient_name,
+        amount,
+        currency: fromAccount.currency || "USD",
+        note: send.note || null,
+        status: send.status,
+        sent_at: new Date().toISOString(),
+      });
+    await supabase
+      .from("notifications")
+      .insert({
+        user_id: userId,
+        workspace_id: workspaceId,
+        title: "Money Sent",
+        message: `${formatWithCurrency(amount, fromAccount.currency || "USD")} sent to ${send.recipient_name} at ${send.recipient_bank} from ${fromAccount.account_name}. Status: ${send.status}.`,
+        type: "info",
+        is_read: false,
+      });
     toast.success(
       `${formatWithCurrency(amount, fromAccount.currency || "USD")} sent to ${send.recipient_name}`,
     );
@@ -741,31 +753,89 @@ export default function Accounts() {
     transfer: "bg-amber-500/10 text-amber-500",
     send: "bg-primary/10 text-primary",
   };
-
   const allBanksForSelector = Array.from(
     new Set([...DEFAULT_BANKS, ...banks]),
   ).sort();
+  const selectedBankLabel = bankFilter === "all" ? "All Banks" : bankFilter;
 
   return (
     <div className="space-y-6">
+      {/* Header */}
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-xl font-semibold tracking-tight text-foreground">
             Checking Accounts
           </h1>
           <p className="mt-1 text-xs text-muted-foreground">
-            Total across all accounts:{" "}
+            Total:{" "}
             <span className="text-lg font-semibold text-primary">
               $
-              {totalInUSD.toLocaleString("en-US", {
+              {(bankFilter === "all"
+                ? totalInUSD
+                : filteredTotal
+              ).toLocaleString("en-US", {
                 minimumFractionDigits: 2,
                 maximumFractionDigits: 2,
               })}{" "}
               USD
             </span>
+            {bankFilter !== "all" && (
+              <span className="ml-1 text-muted-foreground">({bankFilter})</span>
+            )}
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex items-center gap-2">
+          {/* Bank Filter Dropdown */}
+          {uniqueBanks.length > 0 && (
+            <div className="relative" ref={filterRef}>
+              <button
+                onClick={() => setFilterDropdownOpen((p) => !p)}
+                className="flex items-center gap-2 rounded-lg border border-border bg-card px-3 py-2 text-xs font-medium text-foreground transition-colors hover:bg-accent"
+              >
+                {selectedBankLabel}
+                {bankFilter !== "all" && (
+                  <span className="rounded-full bg-primary/10 px-1.5 py-0.5 text-[10px] text-primary">
+                    {filteredAccounts.length}
+                  </span>
+                )}
+                <ChevronDown
+                  className={`h-3.5 w-3.5 text-muted-foreground transition-transform ${filterDropdownOpen ? "rotate-180" : ""}`}
+                />
+              </button>
+              {filterDropdownOpen && (
+                <div className="absolute right-0 top-full z-50 mt-1 min-w-44 rounded-lg border border-border bg-card shadow-elevation">
+                  <button
+                    onClick={() => {
+                      setBankFilter("all");
+                      setFilterDropdownOpen(false);
+                    }}
+                    className={`flex w-full items-center justify-between px-3 py-2.5 text-left text-xs font-medium transition-colors hover:bg-accent rounded-t-lg ${bankFilter === "all" ? "text-primary" : "text-foreground"}`}
+                  >
+                    <span>All Banks</span>
+                    <span className="text-muted-foreground">
+                      {accounts.length}
+                    </span>
+                  </button>
+                  <div className="border-t border-border" />
+                  {uniqueBanks.map((bank, i) => (
+                    <button
+                      key={bank}
+                      onClick={() => {
+                        setBankFilter(bank);
+                        setFilterDropdownOpen(false);
+                      }}
+                      className={`flex w-full items-center justify-between px-3 py-2.5 text-left text-xs transition-colors hover:bg-accent ${i === uniqueBanks.length - 1 ? "rounded-b-lg" : ""} ${bankFilter === bank ? "text-primary font-medium" : "text-foreground"}`}
+                    >
+                      <span>{bank}</span>
+                      <span className="text-muted-foreground">
+                        {accounts.filter((a) => a.bank_name === bank).length}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
           <button
             onClick={() => setSendModal(true)}
             disabled={accounts.length === 0}
@@ -789,30 +859,7 @@ export default function Accounts() {
         </div>
       </div>
 
-      {/* Bank Filter */}
-      {uniqueBanks.length > 1 && (
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            onClick={() => setBankFilter("all")}
-            className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${bankFilter === "all" ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground hover:bg-accent hover:text-foreground"}`}
-          >
-            <Building className="h-3 w-3" /> All Banks
-          </button>
-          {uniqueBanks.map((bank) => (
-            <button
-              key={bank}
-              onClick={() => setBankFilter(bankFilter === bank ? "all" : bank)}
-              className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${bankFilter === bank ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground hover:bg-accent hover:text-foreground"}`}
-            >
-              {bank}
-              <span className="ml-1.5 opacity-70">
-                ({accounts.filter((a) => a.bank_name === bank).length})
-              </span>
-            </button>
-          ))}
-        </div>
-      )}
-
+      {/* Cards */}
       {loading ? (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
           {[1, 2, 3].map((i) => (
@@ -834,98 +881,35 @@ export default function Accounts() {
           }
         />
       ) : (
-        <div className="space-y-6">
-          {bankFilter === "all" ? (
-            uniqueBanks.map((bank) => {
-              const bankAccounts = accounts.filter((a) => a.bank_name === bank);
-              const bankTotal = bankAccounts.reduce(
-                (sum, acc) =>
-                  sum + acc.balance / (rates[acc.currency || "USD"] || 1),
-                0,
-              );
-              return (
-                <div key={bank}>
-                  <div className="mb-3 flex items-center gap-2">
-                    <div className="flex h-6 w-6 items-center justify-center rounded-md bg-indigo-500/10">
-                      <Building className="h-3.5 w-3.5 text-indigo-400" />
-                    </div>
-                    <h3 className="text-sm font-semibold text-foreground">
-                      {bank}
-                    </h3>
-                    <span className="text-[11px] text-muted-foreground">
-                      {bankAccounts.length} account
-                      {bankAccounts.length !== 1 ? "s" : ""}
-                    </span>
-                    <span className="ml-auto text-xs font-medium text-primary">
-                      $
-                      {bankTotal.toLocaleString("en-US", {
-                        minimumFractionDigits: 2,
-                        maximumFractionDigits: 2,
-                      })}{" "}
-                      USD
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-                    {bankAccounts.map((acc) => (
-                      <AccountCard
-                        key={acc.id}
-                        acc={acc}
-                        rates={rates}
-                        onEdit={() => {
-                          setEditModal(acc);
-                          setNewBalance(acc.balance.toString());
-                          setNewAccountName(acc.account_name);
-                          setNewBankName(acc.bank_name);
-                        }}
-                        onHistory={() => {
-                          setHistoryModal(acc);
-                          setHistoryFilter("all");
-                          fetchAccountHistory(acc);
-                        }}
-                        onSend={() => {
-                          setSend((p) => ({ ...p, from_account_id: acc.id }));
-                          setSendModal(true);
-                        }}
-                        onDelete={() => setDeleteConfirm(acc.id)}
-                        onDetail={() => setDetailModal(acc)}
-                      />
-                    ))}
-                  </div>
-                </div>
-              );
-            })
-          ) : (
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-              {filteredAccounts.map((acc) => (
-                <AccountCard
-                  key={acc.id}
-                  acc={acc}
-                  rates={rates}
-                  onEdit={() => {
-                    setEditModal(acc);
-                    setNewBalance(acc.balance.toString());
-                    setNewAccountName(acc.account_name);
-                    setNewBankName(acc.bank_name);
-                  }}
-                  onHistory={() => {
-                    setHistoryModal(acc);
-                    setHistoryFilter("all");
-                    fetchAccountHistory(acc);
-                  }}
-                  onSend={() => {
-                    setSend((p) => ({ ...p, from_account_id: acc.id }));
-                    setSendModal(true);
-                  }}
-                  onDelete={() => setDeleteConfirm(acc.id)}
-                  onDetail={() => setDetailModal(acc)}
-                />
-              ))}
-            </div>
-          )}
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+          {filteredAccounts.map((acc) => (
+            <AccountCard
+              key={acc.id}
+              acc={acc}
+              rates={rates}
+              onEdit={() => {
+                setEditModal(acc);
+                setNewBalance(acc.balance.toString());
+                setNewAccountName(acc.account_name);
+                setNewBankName(acc.bank_name);
+              }}
+              onHistory={() => {
+                setHistoryModal(acc);
+                setHistoryFilter("all");
+                fetchAccountHistory(acc);
+              }}
+              onSend={() => {
+                setSend((p) => ({ ...p, from_account_id: acc.id }));
+                setSendModal(true);
+              }}
+              onDelete={() => setDeleteConfirm(acc.id)}
+              onDetail={() => setDetailModal(acc)}
+            />
+          ))}
         </div>
       )}
 
-      {/* Account History Modal */}
+      {/* History Modal */}
       {historyModal && (
         <Modal
           onClose={() => setHistoryModal(null)}
@@ -1011,6 +995,7 @@ export default function Accounts() {
         </Modal>
       )}
 
+      {/* Detail Modal */}
       {detailModal && (
         <Modal onClose={() => setDetailModal(null)} title="Account Details">
           <div className="space-y-4">
@@ -1122,6 +1107,7 @@ export default function Accounts() {
         </Modal>
       )}
 
+      {/* Send Modal */}
       {sendModal && (
         <Modal onClose={() => setSendModal(false)} title="Send Money">
           <div className="space-y-4">
@@ -1283,6 +1269,7 @@ export default function Accounts() {
         </Modal>
       )}
 
+      {/* Transfer Modal */}
       {transferModal && (
         <Modal onClose={() => setTransferModal(false)} title="Transfer Money">
           <div className="space-y-4">
@@ -1447,6 +1434,7 @@ export default function Accounts() {
         </Modal>
       )}
 
+      {/* Edit Modal */}
       {editModal && (
         <Modal
           onClose={() => {
@@ -1527,6 +1515,7 @@ export default function Accounts() {
         </Modal>
       )}
 
+      {/* Add Modal */}
       {addModal && (
         <Modal onClose={() => setAddModal(false)} title="Add Checking Account">
           <div className="space-y-4">
@@ -1662,6 +1651,7 @@ export default function Accounts() {
         </Modal>
       )}
 
+      {/* Delete Confirm */}
       {deleteConfirm && (
         <Modal onClose={() => setDeleteConfirm(null)} title="Delete Account">
           <p className="text-sm text-muted-foreground">

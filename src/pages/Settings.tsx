@@ -22,6 +22,7 @@ import {
 } from "@/lib/auth";
 import { formatDate } from "@/lib/format";
 import { useRealtimeSync } from "@/hooks/useRealtimeSync";
+import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 
 interface WorkspaceData {
@@ -49,6 +50,7 @@ interface ActivityLogEntry {
 }
 
 export default function Settings() {
+  const navigate = useNavigate();
   const [workspace, setWorkspace] = useState<WorkspaceData | null>(null);
   const [members, setMembers] = useState<MemberData[]>([]);
   const [activityLog, setActivityLog] = useState<ActivityLogEntry[]>([]);
@@ -77,7 +79,7 @@ export default function Settings() {
       .select("*")
       .eq("workspace_id", workspace.id)
       .order("created_at", { ascending: false })
-      .limit(30);
+      .limit(3);
     setActivityLog((data || []) as ActivityLogEntry[]);
   }, [workspace?.id]);
 
@@ -268,11 +270,19 @@ export default function Settings() {
       </div>
 
       <div className="rounded-lg bg-card p-5 shadow-stroke">
-        <div className="mb-4 flex items-center gap-2">
-          <Shield className="h-4 w-4 text-muted-foreground" />
-          <h3 className="text-sm font-medium text-foreground">
-            Recent Activity
-          </h3>
+        <div className="mb-4 flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <Shield className="h-4 w-4 text-muted-foreground" />
+            <h3 className="text-sm font-medium text-foreground">
+              Recent Activity
+            </h3>
+          </div>
+          <button
+            onClick={() => navigate("/notifications")}
+            className="text-[11px] text-primary hover:underline"
+          >
+            View all activity
+          </button>
         </div>
         {activityLog.length === 0 ? (
           <p className="py-4 text-center text-xs text-muted-foreground">

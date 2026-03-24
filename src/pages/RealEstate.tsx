@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { Plus, Building2, X, TrendingUp, Wallet, Calendar } from "lucide-react";
 import { supabase, getWorkspaceId } from "@/lib/supabase";
-import { getUserId, getFullName } from "@/lib/auth";
+import { getUserId } from "@/lib/auth";
 import { formatDate } from "@/lib/format";
 import { useRealtimeSync } from "@/hooks/useRealtimeSync";
 import { useNavigate } from "react-router-dom";
@@ -22,6 +22,16 @@ const CURRENCY_SYMBOLS: Record<string, string> = {
 function formatWithCurrency(amount: number, currency: string): string {
   const symbol = CURRENCY_SYMBOLS[currency] || currency + " ";
   return `${symbol}${amount.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+async function fetchExchangeRates(): Promise<Record<string, number>> {
+  try {
+    const res = await fetch("https://open.er-api.com/v6/latest/USD");
+    const data = await res.json();
+    return data.rates || {};
+  } catch (_) {
+    return { EUR: 0.92, GBP: 0.79, USD: 1, AED: 3.67, SAR: 3.75 };
+  }
 }
 
 interface Unit {
@@ -72,6 +82,11 @@ function Modal({
 export default function RealEstate() {
   const navigate = useNavigate();
   const [units, setUnits] = useState<Unit[]>([]);
+  const [rates, setRates] = useState<Record<string, number>>({
+    USD: 1,
+    AED: 3.67,
+    EUR: 0.92,
+  });
   const [loading, setLoading] = useState(true);
   const [addModal, setAddModal] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -80,7 +95,7 @@ export default function RealEstate() {
     price: "",
     purchase_date: "",
     monthly_payment: "",
-    currency: "USD",
+    currency: "AED",
     notes: "",
   });
 
@@ -93,19 +108,16 @@ export default function RealEstate() {
       return;
     }
     setLoading(true);
-
     const { data: unitsData, error } = await supabase
       .from("real_estate_units")
       .select("*")
       .eq("workspace_id", workspaceId)
       .order("created_at", { ascending: true });
-
     if (error) {
       toast.error("Failed to load units");
       setLoading(false);
       return;
     }
-
     const unitsWithPayments = await Promise.all(
       (unitsData || []).map(async (unit) => {
         const { data: payments } = await supabase
@@ -119,7 +131,6 @@ export default function RealEstate() {
         return { ...unit, total_paid };
       }),
     );
-
     setUnits(unitsWithPayments);
     setLoading(false);
   }, [workspaceId]);
@@ -132,6 +143,7 @@ export default function RealEstate() {
 
   useEffect(() => {
     fetchUnits();
+    fetchExchangeRates().then(setRates);
   }, [fetchUnits]);
 
   const handleAdd = async () => {
@@ -169,7 +181,7 @@ export default function RealEstate() {
         price: "",
         purchase_date: "",
         monthly_payment: "",
-        currency: "USD",
+        currency: "AED",
         notes: "",
       });
       fetchUnits();
@@ -177,9 +189,21 @@ export default function RealEstate() {
     setSaving(false);
   };
 
-  const totalInvested = units.reduce((sum, u) => sum + Number(u.price), 0);
-  const totalPaid = units.reduce((sum, u) => sum + Number(u.total_paid), 0);
-  const totalRemaining = totalInvested - totalPaid;
+  // Convert any currency to USD
+  const toUSD = (amount: number, currency: string) => {
+    const rate = rates[currency] || 1;
+    return amount / rate;
+  };
+
+  const totalInvestedUSD = units.reduce(
+    (sum, u) => sum + toUSD(u.price, u.currency),
+    0,
+  );
+  const totalPaidUSD = units.reduce(
+    (sum, u) => sum + toUSD(u.total_paid, u.currency),
+    0,
+  );
+  const totalRemainingUSD = totalInvestedUSD - totalPaidUSD;
 
   return (
     <div className="space-y-6">
@@ -214,10 +238,13 @@ export default function RealEstate() {
             </div>
             <p className="text-2xl font-bold text-foreground">
               $
-              {totalInvested.toLocaleString("en-US", {
+              {totalInvestedUSD.toLocaleString("en-US", {
                 minimumFractionDigits: 2,
                 maximumFractionDigits: 2,
               })}
+            </p>
+            <p className="mt-0.5 text-[11px] text-muted-foreground">
+              USD equivalent
             </p>
           </div>
           <div className="rounded-lg bg-card p-5 shadow-stroke">
@@ -229,10 +256,13 @@ export default function RealEstate() {
             </div>
             <p className="text-2xl font-bold text-primary">
               $
-              {totalPaid.toLocaleString("en-US", {
+              {totalPaidUSD.toLocaleString("en-US", {
                 minimumFractionDigits: 2,
                 maximumFractionDigits: 2,
               })}
+            </p>
+            <p className="mt-0.5 text-[11px] text-muted-foreground">
+              USD equivalent
             </p>
           </div>
           <div className="rounded-lg bg-card p-5 shadow-stroke">
@@ -244,10 +274,13 @@ export default function RealEstate() {
             </div>
             <p className="text-2xl font-bold text-amber-500">
               $
-              {totalRemaining.toLocaleString("en-US", {
+              {totalRemainingUSD.toLocaleString("en-US", {
                 minimumFractionDigits: 2,
                 maximumFractionDigits: 2,
               })}
+            </p>
+            <p className="mt-0.5 text-[11px] text-muted-foreground">
+              USD equivalent
             </p>
           </div>
         </div>
@@ -288,6 +321,9 @@ export default function RealEstate() {
               unit.monthly_payment > 0
                 ? Math.ceil(remaining / unit.monthly_payment)
                 : 0;
+            const usdPrice = toUSD(unit.price, unit.currency);
+            const usdPaid = toUSD(unit.total_paid, unit.currency);
+            const usdRemaining = toUSD(remaining, unit.currency);
             return (
               <button
                 key={unit.id}
@@ -320,7 +356,12 @@ export default function RealEstate() {
                     {formatWithCurrency(unit.price, unit.currency)}
                   </p>
                   <p className="text-[11px] text-muted-foreground mt-0.5">
-                    Total price
+                    ≈ $
+                    {usdPrice.toLocaleString("en-US", {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    })}{" "}
+                    USD
                   </p>
                 </div>
 
@@ -347,11 +388,27 @@ export default function RealEstate() {
                     <p className="font-semibold text-primary">
                       {formatWithCurrency(unit.total_paid, unit.currency)}
                     </p>
+                    <p className="text-[10px] text-muted-foreground">
+                      ≈ $
+                      {usdPaid.toLocaleString("en-US", {
+                        minimumFractionDigits: 0,
+                        maximumFractionDigits: 0,
+                      })}{" "}
+                      USD
+                    </p>
                   </div>
                   <div>
                     <p className="text-muted-foreground">Remaining</p>
                     <p className="font-semibold text-amber-500">
                       {formatWithCurrency(remaining, unit.currency)}
+                    </p>
+                    <p className="text-[10px] text-muted-foreground">
+                      ≈ $
+                      {usdRemaining.toLocaleString("en-US", {
+                        minimumFractionDigits: 0,
+                        maximumFractionDigits: 0,
+                      })}{" "}
+                      USD
                     </p>
                   </div>
                   <div>
@@ -421,7 +478,7 @@ export default function RealEstate() {
                 onChange={(e) =>
                   setForm((p) => ({ ...p, monthly_payment: e.target.value }))
                 }
-                placeholder="e.g. 1500"
+                placeholder="e.g. 5000"
                 className="w-full rounded-lg border border-border bg-muted px-3 py-2.5 text-sm text-foreground placeholder:text-muted-foreground/50 focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
               />
             </div>
@@ -450,10 +507,10 @@ export default function RealEstate() {
                   }
                   className="w-full appearance-none rounded-lg border border-border bg-muted px-3 py-2.5 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
                 >
+                  <option value="AED">AED — UAE Dirham</option>
                   <option value="USD">USD — US Dollar</option>
                   <option value="EUR">EUR — Euro</option>
                   <option value="GBP">GBP — British Pound</option>
-                  <option value="AED">AED — UAE Dirham</option>
                   <option value="SAR">SAR — Saudi Riyal</option>
                   <option value="CHF">CHF — Swiss Franc</option>
                 </select>

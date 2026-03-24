@@ -11,9 +11,10 @@ import {
   Square,
   TrendingUp,
   Wallet,
+  ExternalLink,
 } from "lucide-react";
 import { supabase, getWorkspaceId } from "@/lib/supabase";
-import { getUserId, getFullName } from "@/lib/auth";
+import { getUserId } from "@/lib/auth";
 import { formatDate } from "@/lib/format";
 import { useRealtimeSync } from "@/hooks/useRealtimeSync";
 import { toast } from "sonner";
@@ -33,6 +34,16 @@ const CURRENCY_SYMBOLS: Record<string, string> = {
 function formatWithCurrency(amount: number, currency: string): string {
   const symbol = CURRENCY_SYMBOLS[currency] || currency + " ";
   return `${symbol}${amount.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+async function fetchExchangeRates(): Promise<Record<string, number>> {
+  try {
+    const res = await fetch("https://open.er-api.com/v6/latest/USD");
+    const data = await res.json();
+    return data.rates || {};
+  } catch (_) {
+    return { EUR: 0.92, GBP: 0.79, USD: 1, AED: 3.67, SAR: 3.75 };
+  }
 }
 
 interface Unit {
@@ -101,10 +112,14 @@ export default function RealEstateUnit() {
   const [unit, setUnit] = useState<Unit | null>(null);
   const [payments, setPayments] = useState<Payment[]>([]);
   const [schedule, setSchedule] = useState<ScheduleRow[]>([]);
+  const [rates, setRates] = useState<Record<string, number>>({
+    USD: 1,
+    AED: 3.67,
+    EUR: 0.92,
+  });
   const [loading, setLoading] = useState(true);
   const [addPaymentModal, setAddPaymentModal] = useState(false);
   const [addScheduleModal, setAddScheduleModal] = useState(false);
-  const [deleteUnitConfirm, setDeleteUnitConfirm] = useState(false);
   const [deletePaymentId, setDeletePaymentId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [paymentForm, setPaymentForm] = useState({
@@ -123,7 +138,6 @@ export default function RealEstateUnit() {
       return;
     }
     setLoading(true);
-
     const [unitRes, paymentsRes, scheduleRes] = await Promise.all([
       supabase.from("real_estate_units").select("*").eq("id", id).single(),
       supabase
@@ -137,7 +151,6 @@ export default function RealEstateUnit() {
         .eq("unit_id", id)
         .order("due_date", { ascending: true }),
     ]);
-
     if (unitRes.error) {
       toast.error("Unit not found");
       navigate("/real-estate");
@@ -157,6 +170,7 @@ export default function RealEstateUnit() {
 
   useEffect(() => {
     fetchAll();
+    fetchExchangeRates().then(setRates);
   }, [fetchAll]);
 
   const handleAddPayment = async () => {
@@ -253,20 +267,6 @@ export default function RealEstateUnit() {
     fetchAll();
   };
 
-  const handleDeleteUnit = async () => {
-    if (!id) return;
-    const { error } = await supabase
-      .from("real_estate_units")
-      .delete()
-      .eq("id", id);
-    if (error) {
-      toast.error("Failed to delete unit");
-      return;
-    }
-    toast.success("Unit deleted");
-    navigate("/real-estate");
-  };
-
   if (loading) {
     return (
       <div className="space-y-4">
@@ -288,35 +288,28 @@ export default function RealEstateUnit() {
     unit.monthly_payment > 0 ? Math.ceil(remaining / unit.monthly_payment) : 0;
   const schedulePaid = schedule.filter((s) => s.is_paid).length;
   const scheduleTotal = schedule.length;
+  const rate = rates[unit.currency] || 1;
+  const toUSD = (amount: number) => amount / rate;
+  const recentPayments = payments.slice(0, 3);
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <button
-            onClick={() => navigate("/real-estate")}
-            className="flex h-8 w-8 items-center justify-center rounded-lg bg-muted text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-          >
-            <ArrowLeft className="h-4 w-4" />
-          </button>
-          <div>
-            <h1 className="text-xl font-semibold tracking-tight text-foreground">
-              {unit.name}
-            </h1>
-            {unit.notes && (
-              <p className="mt-0.5 text-xs text-muted-foreground">
-                {unit.notes}
-              </p>
-            )}
-          </div>
-        </div>
+      {/* Header — no delete button */}
+      <div className="flex items-center gap-3">
         <button
-          onClick={() => setDeleteUnitConfirm(true)}
-          className="rounded-lg bg-destructive/10 px-3 py-2 text-xs font-medium text-destructive transition-colors hover:bg-destructive/20"
+          onClick={() => navigate("/real-estate")}
+          className="flex h-8 w-8 items-center justify-center rounded-lg bg-muted text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
         >
-          Delete Unit
+          <ArrowLeft className="h-4 w-4" />
         </button>
+        <div>
+          <h1 className="text-xl font-semibold tracking-tight text-foreground">
+            {unit.name}
+          </h1>
+          {unit.notes && (
+            <p className="mt-0.5 text-xs text-muted-foreground">{unit.notes}</p>
+          )}
+        </div>
       </div>
 
       {/* Stats Cards */}
@@ -328,7 +321,15 @@ export default function RealEstateUnit() {
           <p className="text-lg font-bold text-foreground">
             {formatWithCurrency(unit.price, unit.currency)}
           </p>
-          <p className="text-xs text-muted-foreground">Total Price</p>
+          <p className="text-[10px] text-muted-foreground">
+            ≈ $
+            {toUSD(unit.price).toLocaleString("en-US", {
+              minimumFractionDigits: 0,
+              maximumFractionDigits: 0,
+            })}{" "}
+            USD
+          </p>
+          <p className="text-xs text-muted-foreground mt-0.5">Total Price</p>
         </div>
         <div className="rounded-lg bg-card p-4 shadow-stroke">
           <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary/10 mb-2">
@@ -337,7 +338,15 @@ export default function RealEstateUnit() {
           <p className="text-lg font-bold text-primary">
             {formatWithCurrency(totalPaid, unit.currency)}
           </p>
-          <p className="text-xs text-muted-foreground">Total Paid</p>
+          <p className="text-[10px] text-muted-foreground">
+            ≈ $
+            {toUSD(totalPaid).toLocaleString("en-US", {
+              minimumFractionDigits: 0,
+              maximumFractionDigits: 0,
+            })}{" "}
+            USD
+          </p>
+          <p className="text-xs text-muted-foreground mt-0.5">Total Paid</p>
         </div>
         <div className="rounded-lg bg-card p-4 shadow-stroke">
           <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-amber-500/10 mb-2">
@@ -346,7 +355,15 @@ export default function RealEstateUnit() {
           <p className="text-lg font-bold text-amber-500">
             {formatWithCurrency(remaining, unit.currency)}
           </p>
-          <p className="text-xs text-muted-foreground">Remaining</p>
+          <p className="text-[10px] text-muted-foreground">
+            ≈ $
+            {toUSD(remaining).toLocaleString("en-US", {
+              minimumFractionDigits: 0,
+              maximumFractionDigits: 0,
+            })}{" "}
+            USD
+          </p>
+          <p className="text-xs text-muted-foreground mt-0.5">Remaining</p>
         </div>
         <div className="rounded-lg bg-card p-4 shadow-stroke">
           <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-500/10 mb-2">
@@ -355,7 +372,7 @@ export default function RealEstateUnit() {
           <p className="text-lg font-bold text-foreground">
             {monthsLeft > 0 ? `${monthsLeft}mo` : "Done"}
           </p>
-          <p className="text-xs text-muted-foreground">Months Left</p>
+          <p className="text-xs text-muted-foreground mt-0.5">Months Left</p>
         </div>
       </div>
 
@@ -401,82 +418,103 @@ export default function RealEstateUnit() {
         </div>
       </div>
 
-      {/* Payment History */}
+      {/* Payment History — last 3 only */}
       <div className="rounded-lg bg-card p-5 shadow-stroke">
         <div className="mb-4 flex items-center justify-between">
           <h3 className="text-sm font-medium text-foreground">
-            Payment History
+            Recent Payments
             {payments.length > 0 && (
               <span className="ml-2 rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
-                {payments.length}
+                {payments.length} total
               </span>
             )}
           </h3>
-          <button
-            onClick={() => setAddPaymentModal(true)}
-            className="flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground transition-all hover:brightness-110"
-          >
-            <Plus className="h-3.5 w-3.5" /> Add Payment
-          </button>
+          <div className="flex items-center gap-2">
+            {payments.length > 3 && (
+              <button
+                onClick={() => navigate(`/real-estate/${id}/payments`)}
+                className="flex items-center gap-1 text-xs text-primary hover:underline"
+              >
+                View all <ExternalLink className="h-3 w-3" />
+              </button>
+            )}
+            <button
+              onClick={() => setAddPaymentModal(true)}
+              className="flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground transition-all hover:brightness-110"
+            >
+              <Plus className="h-3.5 w-3.5" /> Add Payment
+            </button>
+          </div>
         </div>
         {payments.length === 0 ? (
           <p className="py-8 text-center text-sm text-muted-foreground">
             No payments recorded yet
           </p>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left">
-              <thead>
-                <tr className="border-b border-border">
-                  {["Date", "Amount", "Note", "Actions"].map((h) => (
-                    <th
-                      key={h}
-                      className="pb-2 pr-4 text-[11px] font-medium uppercase tracking-wider text-muted-foreground"
-                    >
-                      {h}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {payments.map((p) => (
-                  <tr
-                    key={p.id}
-                    className="border-b border-border/50 transition-colors hover:bg-accent/30"
-                  >
-                    <td className="py-2.5 pr-4 text-xs text-muted-foreground">
-                      {formatDate(p.payment_date)}
-                    </td>
-                    <td className="py-2.5 pr-4 text-xs font-semibold text-primary">
-                      {formatWithCurrency(p.amount, unit.currency)}
-                    </td>
-                    <td className="py-2.5 pr-4 text-xs text-muted-foreground">
-                      {p.note || "—"}
-                    </td>
-                    <td className="py-2.5 pr-4">
-                      <button
-                        onClick={() => setDeletePaymentId(p.id)}
-                        className="rounded p-1 text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
+          <>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left">
+                <thead>
+                  <tr className="border-b border-border">
+                    {["Date", "Amount", "Note", ""].map((h) => (
+                      <th
+                        key={h}
+                        className="pb-2 pr-4 text-[11px] font-medium uppercase tracking-wider text-muted-foreground"
                       >
-                        <Trash2 className="h-3 w-3" />
-                      </button>
-                    </td>
+                        {h}
+                      </th>
+                    ))}
                   </tr>
-                ))}
-              </tbody>
-              <tfoot>
-                <tr className="border-t border-border">
-                  <td className="py-2.5 pr-4 text-xs font-medium text-foreground">
-                    Total
-                  </td>
-                  <td className="py-2.5 pr-4 text-xs font-bold text-primary">
-                    {formatWithCurrency(totalPaid, unit.currency)}
-                  </td>
-                  <td colSpan={2} />
-                </tr>
-              </tfoot>
-            </table>
-          </div>
+                </thead>
+                <tbody>
+                  {recentPayments.map((p) => (
+                    <tr
+                      key={p.id}
+                      className="border-b border-border/50 transition-colors hover:bg-accent/30"
+                    >
+                      <td className="py-2.5 pr-4 text-xs text-muted-foreground">
+                        {formatDate(p.payment_date)}
+                      </td>
+                      <td className="py-2.5 pr-4 text-xs font-semibold text-primary">
+                        {formatWithCurrency(p.amount, unit.currency)}
+                      </td>
+                      <td className="py-2.5 pr-4 text-xs text-muted-foreground">
+                        {p.note || "—"}
+                      </td>
+                      <td className="py-2.5 pr-4">
+                        <button
+                          onClick={() => setDeletePaymentId(p.id)}
+                          className="rounded p-1 text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+                <tfoot>
+                  <tr className="border-t border-border">
+                    <td className="py-2.5 pr-4 text-xs font-medium text-foreground">
+                      Total
+                    </td>
+                    <td className="py-2.5 pr-4 text-xs font-bold text-primary">
+                      {formatWithCurrency(totalPaid, unit.currency)}
+                    </td>
+                    <td colSpan={2} />
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+            {payments.length > 3 && (
+              <button
+                onClick={() => navigate(`/real-estate/${id}/payments`)}
+                className="mt-3 w-full rounded-lg bg-muted py-2 text-xs font-medium text-foreground transition-colors hover:bg-accent flex items-center justify-center gap-2"
+              >
+                <ExternalLink className="h-3.5 w-3.5" /> View All{" "}
+                {payments.length} Payments
+              </button>
+            )}
+          </>
         )}
       </div>
 
@@ -572,7 +610,7 @@ export default function RealEstateUnit() {
                 onChange={(e) =>
                   setPaymentForm((p) => ({ ...p, amount: e.target.value }))
                 }
-                placeholder="e.g. 1500"
+                placeholder="e.g. 5000"
                 className="w-full rounded-lg border border-border bg-muted px-3 py-2.5 text-sm text-foreground placeholder:text-muted-foreground/50 focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
               />
             </div>
@@ -677,30 +715,6 @@ export default function RealEstateUnit() {
             </button>
             <button
               onClick={() => handleDeletePayment(deletePaymentId)}
-              className="flex-1 rounded-lg bg-destructive py-2.5 text-sm font-medium text-destructive-foreground hover:brightness-110"
-            >
-              Delete
-            </button>
-          </div>
-        </Modal>
-      )}
-
-      {/* Delete Unit Confirm */}
-      {deleteUnitConfirm && (
-        <Modal onClose={() => setDeleteUnitConfirm(false)} title="Delete Unit">
-          <p className="text-sm text-muted-foreground">
-            Are you sure? This will delete the unit and all its payments and
-            schedule entries. This cannot be undone.
-          </p>
-          <div className="mt-4 flex gap-2">
-            <button
-              onClick={() => setDeleteUnitConfirm(false)}
-              className="flex-1 rounded-lg bg-muted py-2.5 text-sm font-medium text-foreground hover:bg-accent"
-            >
-              Cancel
-            </button>
-            <button
-              onClick={handleDeleteUnit}
               className="flex-1 rounded-lg bg-destructive py-2.5 text-sm font-medium text-destructive-foreground hover:brightness-110"
             >
               Delete

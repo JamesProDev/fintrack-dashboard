@@ -31,17 +31,7 @@ const CURRENCY_SYMBOLS: Record<string, string> = {
 const DEFAULT_CATEGORIES = ["Subscriptions"];
 
 const CATEGORY_COLORS: Record<string, string> = {
-  "Food & Dining": "bg-orange-500/10 text-orange-400",
-  Transport: "bg-blue-500/10 text-blue-400",
-  Shopping: "bg-pink-500/10 text-pink-400",
-  "Bills & Utilities": "bg-yellow-500/10 text-yellow-400",
   Subscriptions: "bg-purple-500/10 text-purple-400",
-  Rent: "bg-red-500/10 text-red-400",
-  Medical: "bg-green-500/10 text-green-400",
-  Travel: "bg-cyan-500/10 text-cyan-400",
-  Entertainment: "bg-indigo-500/10 text-indigo-400",
-  "Fees & Charges": "bg-amber-500/10 text-amber-500",
-  Other: "bg-muted text-muted-foreground",
 };
 
 function getCategoryColor(category: string): string {
@@ -72,6 +62,7 @@ interface Expense {
   deduct_from_balance: boolean;
   is_recurring: boolean;
   recurrence_interval: string | null;
+  is_processed: boolean;
   added_by_name: string | null;
   created_at: string;
   account?: { account_name: string; bank_name: string } | null;
@@ -88,6 +79,7 @@ interface RawExpense {
   deduct_from_balance: boolean;
   is_recurring: boolean;
   recurrence_interval: string | null;
+  is_processed: boolean;
   added_by_name: string | null;
   created_at: string;
   checking_accounts: { account_name: string; bank_name: string } | null;
@@ -390,8 +382,58 @@ export default function Expenses() {
     setSaving(true);
 
     const selectedAccount = accounts.find((a) => a.id === form.account_id);
+    const today = new Date().toISOString().split("T")[0];
+    const expenseIsNowOrPast = form.expense_date <= today;
+    const shouldDeductNow =
+      form.deduct_from_balance &&
+      form.account_id &&
+      selectedAccount &&
+      !form.is_recurring &&
+      expenseIsNowOrPast;
+    const shouldDeductLater =
+      form.deduct_from_balance &&
+      form.account_id &&
+      selectedAccount &&
+      !form.is_recurring &&
+      !expenseIsNowOrPast;
+
+    // Deduct immediately if date is today or in the past
+    if (shouldDeductNow) {
+      if (selectedAccount.balance < parseFloat(form.amount)) {
+        toast.error(
+          `Insufficient balance. Available: ${formatWithCurrency(selectedAccount.balance, selectedAccount.currency)}`,
+        );
+        setSaving(false);
+        return;
+      }
+      const newBalance = parseFloat(
+        (selectedAccount.balance - parseFloat(form.amount)).toFixed(2),
+      );
+      const { error: deductError } = await supabase
+        .from("checking_accounts")
+        .update({ balance: newBalance })
+        .eq("id", form.account_id)
+        .eq("workspace_id", workspaceId);
+      if (deductError) {
+        toast.error("Failed to deduct balance: " + deductError.message);
+        setSaving(false);
+        return;
+      }
+      await supabase.from("checking_history").insert({
+        account_id: form.account_id,
+        user_id: userId,
+        old_balance: selectedAccount.balance,
+        new_balance: newBalance,
+        change_reason: `Expense — ${form.description || form.category}`,
+        updated_by_name: getFullName(),
+        recorded_at: new Date().toISOString(),
+      });
+    }
 
     await saveNewCategory(form.category);
+
+    // is_processed = true if we already deducted, false if scheduler should handle it
+    const isProcessed = shouldDeductNow || !form.deduct_from_balance;
 
     const { error } = await supabase.from("expenses").insert({
       workspace_id: workspaceId,
@@ -405,6 +447,7 @@ export default function Expenses() {
       deduct_from_balance: form.deduct_from_balance,
       is_recurring: form.is_recurring,
       recurrence_interval: form.is_recurring ? "monthly" : null,
+      is_processed: isProcessed,
       added_by_name: getFullName(),
     });
 
@@ -418,12 +461,18 @@ export default function Expenses() {
       user_id: userId,
       workspace_id: workspaceId,
       title: "Expense Recorded",
-      message: `${formatWithCurrency(parseFloat(form.amount), selectedAccount?.currency || "USD")} — ${form.description || form.category} (${form.category})${selectedAccount ? ` from ${selectedAccount.bank_name} ${selectedAccount.account_name}` : ""}${form.deduct_from_balance ? " — balance deducted" : ""}`,
+      message: `${formatWithCurrency(parseFloat(form.amount), selectedAccount?.currency || "USD")} — ${form.description || form.category} (${form.category})${selectedAccount ? ` from ${selectedAccount.bank_name} ${selectedAccount.account_name}` : ""}${shouldDeductNow ? " — balance deducted" : shouldDeductLater ? " — will deduct on " + form.expense_date : ""}`,
       type: "info",
       is_read: false,
     });
 
-    toast.success("Expense added");
+    if (shouldDeductNow) toast.success("Expense added and balance deducted");
+    else if (shouldDeductLater)
+      toast.success(
+        `Expense saved — balance will deduct on ${form.expense_date}`,
+      );
+    else toast.success("Expense added");
+
     setAddModal(false);
     setForm({
       account_id: "",
@@ -538,6 +587,7 @@ export default function Expenses() {
       "Currency",
       "Deducted",
       "Recurring",
+      "Processed",
       "Added By",
     ];
     const rows = filteredExpenses.map((e) => [
@@ -550,6 +600,7 @@ export default function Expenses() {
       e.currency,
       e.deduct_from_balance ? "Yes" : "No",
       e.is_recurring ? "Monthly" : "No",
+      e.is_processed ? "Yes" : "Pending",
       e.added_by_name || "—",
     ]);
     const csv = [headers, ...rows]
@@ -614,6 +665,8 @@ export default function Expenses() {
   };
 
   const selectedAccount = accounts.find((a) => a.id === form.account_id);
+  const today = new Date().toISOString().split("T")[0];
+  const expenseIsNowOrPast = form.expense_date <= today;
 
   return (
     <div className="space-y-6">
@@ -769,7 +822,6 @@ export default function Expenses() {
             )}
           </h3>
           <div className="flex flex-wrap items-center gap-2">
-            {/* Search */}
             <div className="relative">
               <Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
               <input
@@ -779,7 +831,6 @@ export default function Expenses() {
                 className="rounded-md bg-muted py-1.5 pl-9 pr-3 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary"
               />
             </div>
-            {/* Month Filter */}
             <div className="relative">
               <select
                 value={filterMonth}
@@ -805,7 +856,6 @@ export default function Expenses() {
                 </svg>
               </div>
             </div>
-            {/* Category Filter */}
             <div className="relative" ref={categoryRef}>
               <button
                 onClick={() => setCategoryDropdownOpen((p) => !p)}
@@ -847,7 +897,6 @@ export default function Expenses() {
                 </div>
               )}
             </div>
-            {/* Account Filter */}
             <div className="relative">
               <select
                 value={filterAccount}
@@ -921,6 +970,7 @@ export default function Expenses() {
                     "Account",
                     "Amount",
                     "Deducted",
+                    "Status",
                     "Recurring",
                     "Added By",
                     "",
@@ -969,6 +1019,19 @@ export default function Expenses() {
                       </span>
                     </td>
                     <td className="py-2.5 pr-4">
+                      {e.deduct_from_balance && !e.is_recurring ? (
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${e.is_processed ? "bg-primary/10 text-primary" : "bg-amber-500/10 text-amber-500"}`}
+                        >
+                          {e.is_processed ? "Done" : "Pending"}
+                        </span>
+                      ) : (
+                        <span className="text-[10px] text-muted-foreground">
+                          —
+                        </span>
+                      )}
+                    </td>
+                    <td className="py-2.5 pr-4">
                       {e.is_recurring ? (
                         <span className="flex items-center gap-1 text-[10px] font-medium text-indigo-400">
                           <Repeat className="h-3 w-3" /> Monthly
@@ -1008,7 +1071,7 @@ export default function Expenses() {
                       maximumFractionDigits: 2,
                     })}
                   </td>
-                  <td colSpan={4} />
+                  <td colSpan={5} />
                 </tr>
               </tfoot>
             </table>
@@ -1020,7 +1083,6 @@ export default function Expenses() {
       {addModal && (
         <Modal onClose={() => setAddModal(false)} title="Add Expense">
           <div className="space-y-4">
-            {/* Account */}
             <div>
               <label className="mb-1.5 block text-xs font-medium text-muted-foreground">
                 Account (optional)
@@ -1054,8 +1116,6 @@ export default function Expenses() {
                 </div>
               </div>
             </div>
-
-            {/* Amount */}
             <div>
               <label className="mb-1.5 block text-xs font-medium text-muted-foreground">
                 Amount {selectedAccount ? `(${selectedAccount.currency})` : ""}
@@ -1082,8 +1142,6 @@ export default function Expenses() {
                   </p>
                 )}
             </div>
-
-            {/* Category */}
             <div>
               <label className="mb-1.5 block text-xs font-medium text-muted-foreground">
                 Category
@@ -1094,8 +1152,6 @@ export default function Expenses() {
                 categories={categories}
               />
             </div>
-
-            {/* Description */}
             <div>
               <label className="mb-1.5 block text-xs font-medium text-muted-foreground">
                 Description (optional)
@@ -1110,8 +1166,6 @@ export default function Expenses() {
                 className="w-full rounded-lg border border-border bg-muted px-3 py-2.5 text-sm text-foreground placeholder:text-muted-foreground/50 focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
               />
             </div>
-
-            {/* Date */}
             <div>
               <label className="mb-1.5 block text-xs font-medium text-muted-foreground">
                 Date
@@ -1128,7 +1182,6 @@ export default function Expenses() {
 
             {/* Toggles */}
             <div className="rounded-lg border border-border bg-muted/40 divide-y divide-border overflow-hidden">
-              {/* Deduct toggle — only show if account selected */}
               {form.account_id && (
                 <div className="px-4 py-3">
                   <Toggle
@@ -1144,7 +1197,6 @@ export default function Expenses() {
                   />
                 </div>
               )}
-              {/* Recurring toggle */}
               <div className="px-4 py-3">
                 <Toggle
                   enabled={form.is_recurring}
@@ -1158,7 +1210,22 @@ export default function Expenses() {
               </div>
             </div>
 
-            {/* Info box when recurring is on */}
+            {/* Info boxes */}
+            {form.deduct_from_balance &&
+              form.account_id &&
+              !form.is_recurring && (
+                <div
+                  className={`rounded-lg border px-3 py-2.5 ${expenseIsNowOrPast ? "border-primary/20 bg-primary/5" : "border-amber-500/20 bg-amber-500/5"}`}
+                >
+                  <p
+                    className={`text-[11px] ${expenseIsNowOrPast ? "text-primary" : "text-amber-500"}`}
+                  >
+                    {expenseIsNowOrPast
+                      ? "Balance will be deducted immediately when you save."
+                      : `Balance will be deducted automatically on ${form.expense_date} via the scheduler.`}
+                  </p>
+                </div>
+              )}
             {form.is_recurring && (
               <div className="rounded-lg border border-indigo-500/20 bg-indigo-500/5 px-3 py-2.5">
                 <p className="text-[11px] text-indigo-400">
@@ -1168,7 +1235,7 @@ export default function Expenses() {
                     : "—"}{" "}
                   of every month via the scheduler.
                   {form.deduct_from_balance && form.account_id
-                    ? " Balance will be deducted automatically."
+                    ? " Balance will be deducted automatically each month."
                     : ""}
                 </p>
               </div>
@@ -1192,7 +1259,7 @@ export default function Expenses() {
             Are you sure you want to delete this expense?
           </p>
           <p className="mt-1 text-[11px] text-amber-500">
-            Note: if balance was deducted when adding, it will NOT be refunded
+            Note: if balance was already deducted, it will NOT be refunded
             automatically.
           </p>
           <div className="mt-4 flex gap-2">

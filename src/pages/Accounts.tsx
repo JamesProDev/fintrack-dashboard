@@ -11,6 +11,8 @@ import {
   History,
   ExternalLink,
   ChevronDown,
+  Eye,
+  EyeOff,
 } from "lucide-react";
 import { supabase, getWorkspaceId } from "@/lib/supabase";
 import { getUserId, getFullName } from "@/lib/auth";
@@ -35,6 +37,8 @@ const CURRENCY_SYMBOLS: Record<string, string> = {
 };
 
 const DEFAULT_BANKS = ["SLASH", "WIO", "RELAY", "MERCURY"];
+const HIDE_ALL_KEY = "fintrack_hide_all_balances";
+const HIDE_INDIVIDUAL_KEY = "fintrack_hide_individual_balances";
 
 async function fetchExchangeRates(): Promise<Record<string, number>> {
   try {
@@ -50,6 +54,8 @@ function formatWithCurrency(amount: number, currency: string): string {
   const symbol = CURRENCY_SYMBOLS[currency] || currency + " ";
   return `${symbol}${amount.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
+
+const HIDDEN = "••••••";
 
 interface DetailItem {
   label: string;
@@ -180,6 +186,38 @@ export default function Accounts() {
     EUR: 0.92,
     GBP: 0.79,
   });
+
+  // Hide balance state
+  const [hideAll, setHideAll] = useState<boolean>(() => {
+    return localStorage.getItem(HIDE_ALL_KEY) === "true";
+  });
+  const [hiddenIds, setHiddenIds] = useState<Set<string>>(() => {
+    try {
+      const stored = localStorage.getItem(HIDE_INDIVIDUAL_KEY);
+      return stored ? new Set(JSON.parse(stored)) : new Set();
+    } catch {
+      return new Set();
+    }
+  });
+
+  const toggleHideAll = () => {
+    const next = !hideAll;
+    setHideAll(next);
+    localStorage.setItem(HIDE_ALL_KEY, String(next));
+  };
+
+  const toggleHideOne = (id: string) => {
+    setHiddenIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      localStorage.setItem(HIDE_INDIVIDUAL_KEY, JSON.stringify([...next]));
+      return next;
+    });
+  };
+
+  const isHidden = (id: string) => hideAll || hiddenIds.has(id);
+
   const [newAccount, setNewAccount] = useState({
     bank_name: "",
     account_name: "",
@@ -206,7 +244,6 @@ export default function Accounts() {
   const userId = getUserId();
   const workspaceId = getWorkspaceId();
 
-  // Close filter dropdown when clicking outside
   useEffect(() => {
     function handleClickOutside(e: MouseEvent) {
       if (filterRef.current && !filterRef.current.contains(e.target as Node)) {
@@ -406,16 +443,18 @@ export default function Accounts() {
     }
     setSaving(true);
     await saveNewBank(newAccount.bank_name);
-    const { error } = await supabase.from("checking_accounts").insert({
-      user_id: userId,
-      workspace_id: workspaceId,
-      bank_name: newAccount.bank_name,
-      account_name: newAccount.account_name,
-      balance: parseFloat(newAccount.balance) || 0,
-      currency: newAccount.currency || "EUR",
-      account_type: newAccount.account_type || "checking",
-      notes: newAccount.notes || null,
-    });
+    const { error } = await supabase
+      .from("checking_accounts")
+      .insert({
+        user_id: userId,
+        workspace_id: workspaceId,
+        bank_name: newAccount.bank_name,
+        account_name: newAccount.account_name,
+        balance: parseFloat(newAccount.balance) || 0,
+        currency: newAccount.currency || "EUR",
+        account_type: newAccount.account_type || "checking",
+        notes: newAccount.notes || null,
+      });
     if (error) toast.error("Failed to add account: " + error.message);
     else {
       toast.success("Account added successfully");
@@ -757,6 +796,7 @@ export default function Accounts() {
     new Set([...DEFAULT_BANKS, ...banks]),
   ).sort();
   const selectedBankLabel = bankFilter === "all" ? "All Banks" : bankFilter;
+  const displayTotal = bankFilter === "all" ? totalInUSD : filteredTotal;
 
   return (
     <div className="space-y-6">
@@ -769,15 +809,9 @@ export default function Accounts() {
           <p className="mt-1 text-xs text-muted-foreground">
             Total:{" "}
             <span className="text-lg font-semibold text-primary">
-              $
-              {(bankFilter === "all"
-                ? totalInUSD
-                : filteredTotal
-              ).toLocaleString("en-US", {
-                minimumFractionDigits: 2,
-                maximumFractionDigits: 2,
-              })}{" "}
-              USD
+              {hideAll
+                ? HIDDEN
+                : `$${displayTotal.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USD`}
             </span>
             {bankFilter !== "all" && (
               <span className="ml-1 text-muted-foreground">({bankFilter})</span>
@@ -785,6 +819,19 @@ export default function Accounts() {
           </p>
         </div>
         <div className="flex items-center gap-2">
+          {/* Hide all button */}
+          <button
+            onClick={toggleHideAll}
+            title={hideAll ? "Show all balances" : "Hide all balances"}
+            className={`flex h-8 w-8 items-center justify-center rounded-lg border transition-colors ${hideAll ? "border-primary bg-primary/10 text-primary" : "border-border bg-card text-muted-foreground hover:bg-accent hover:text-foreground"}`}
+          >
+            {hideAll ? (
+              <EyeOff className="h-3.5 w-3.5" />
+            ) : (
+              <Eye className="h-3.5 w-3.5" />
+            )}
+          </button>
+
           {/* Bank Filter Dropdown */}
           {uniqueBanks.length > 0 && (
             <div className="relative" ref={filterRef}>
@@ -887,6 +934,8 @@ export default function Accounts() {
               key={acc.id}
               acc={acc}
               rates={rates}
+              hidden={isHidden(acc.id)}
+              onToggleHide={() => toggleHideOne(acc.id)}
               onEdit={() => {
                 setEditModal(acc);
                 setNewBalance(acc.balance.toString());
@@ -1021,15 +1070,19 @@ export default function Accounts() {
                   { label: "Currency", value: detailModal.currency || "USD" },
                   {
                     label: "Current Balance",
-                    value: formatWithCurrency(
-                      detailModal.balance,
-                      detailModal.currency || "USD",
-                    ),
+                    value: isHidden(detailModal.id)
+                      ? HIDDEN
+                      : formatWithCurrency(
+                          detailModal.balance,
+                          detailModal.currency || "USD",
+                        ),
                     highlight: true,
                   },
                   {
                     label: "In USD",
-                    value: `$${(detailModal.balance / (rates[detailModal.currency || "USD"] || 1)).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+                    value: isHidden(detailModal.id)
+                      ? HIDDEN
+                      : `$${(detailModal.balance / (rates[detailModal.currency || "USD"] || 1)).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
                   },
                   {
                     label: "Created",
@@ -1680,6 +1733,8 @@ export default function Accounts() {
 function AccountCard({
   acc,
   rates,
+  hidden,
+  onToggleHide,
   onEdit,
   onHistory,
   onSend,
@@ -1688,44 +1743,60 @@ function AccountCard({
 }: {
   acc: CheckingAccount;
   rates: Record<string, number>;
+  hidden: boolean;
+  onToggleHide: () => void;
   onEdit: () => void;
   onHistory: () => void;
   onSend: () => void;
   onDelete: () => void;
   onDetail: () => void;
 }) {
+  const HIDDEN = "••••••";
   return (
     <div className="rounded-lg bg-card p-5 shadow-stroke transition-shadow hover:shadow-elevation">
-      <button
-        onClick={onDetail}
-        className="flex w-full items-start justify-between text-left"
-      >
-        <div>
+      <div className="flex w-full items-start justify-between">
+        <button onClick={onDetail} className="flex-1 text-left">
           <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
             {acc.bank_name}
           </p>
           <p className="mt-0.5 text-sm text-foreground">{acc.account_name}</p>
-        </div>
-        <div className="flex items-center gap-2">
+        </button>
+        <div className="flex items-center gap-1.5">
           <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
             {acc.currency || "USD"}
           </span>
           <span className="rounded-full bg-indigo-500/10 px-2 py-0.5 text-[11px] font-medium text-indigo-400">
             {acc.account_type || "checking"}
           </span>
-          <ChevronRight className="h-3.5 w-3.5 text-muted-foreground" />
+          <button
+            onClick={onToggleHide}
+            className={`flex h-6 w-6 items-center justify-center rounded-md transition-colors ${hidden ? "text-primary hover:bg-primary/10" : "text-muted-foreground hover:bg-muted hover:text-foreground"}`}
+          >
+            {hidden ? (
+              <EyeOff className="h-3.5 w-3.5" />
+            ) : (
+              <Eye className="h-3.5 w-3.5" />
+            )}
+          </button>
+          <button
+            onClick={onDetail}
+            className="flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+          >
+            <ChevronRight className="h-3.5 w-3.5" />
+          </button>
         </div>
-      </button>
+      </div>
       <p className="mt-4 text-2xl font-semibold tracking-tight text-foreground">
-        {formatWithCurrency(acc.balance, acc.currency || "USD")}
+        {hidden ? (
+          <span className="text-muted-foreground tracking-widest">••••••</span>
+        ) : (
+          formatWithCurrency(acc.balance, acc.currency || "USD")
+        )}
       </p>
       <p className="mt-0.5 text-xs text-muted-foreground">
-        ≈ $
-        {(acc.balance / (rates[acc.currency || "USD"] || 1)).toLocaleString(
-          "en-US",
-          { minimumFractionDigits: 2, maximumFractionDigits: 2 },
-        )}{" "}
-        USD
+        {hidden
+          ? "Balance hidden"
+          : `≈ $${(acc.balance / (rates[acc.currency || "USD"] || 1)).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USD`}
       </p>
       <div className="mt-3 flex items-end gap-[2px] h-6">
         {[40, 42, 41, 44, 43, 45, 44, 46, 45, 47].map((v, i) => (

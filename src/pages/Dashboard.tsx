@@ -11,6 +11,8 @@ import {
   RefreshCw,
   X,
   Unlock,
+  Eye,
+  EyeOff,
 } from "lucide-react";
 import { supabase, getWorkspaceId } from "@/lib/supabase";
 import { getUserId, authFetch } from "@/lib/auth";
@@ -41,6 +43,9 @@ const LOCK_PERIODS = [
   { value: "1year", label: "1 Year", months: 12 },
 ];
 
+const HIDE_ALL_KEY = "fintrack_hide_all_balances";
+const HIDDEN = "••••••";
+
 interface CheckingAccount {
   id: string;
   bank_name: string;
@@ -52,7 +57,6 @@ interface CheckingAccount {
   user_id: string;
   workspace_id: string;
 }
-
 interface SavingsAccount {
   id: string;
   bank_name: string;
@@ -71,7 +75,6 @@ interface SavingsAccount {
   user_id: string;
   workspace_id: string;
 }
-
 interface StockHolding {
   id: string;
   ticker: string;
@@ -83,7 +86,6 @@ interface StockHolding {
   user_id: string;
   workspace_id: string;
 }
-
 interface CryptoHolding {
   id: string;
   coin_id: string;
@@ -96,7 +98,6 @@ interface CryptoHolding {
   user_id: string;
   workspace_id: string;
 }
-
 interface Notification {
   id: string;
   title: string;
@@ -105,7 +106,6 @@ interface Notification {
   is_read: boolean;
   created_at: string;
 }
-
 interface Transfer {
   id: string;
   amount: number;
@@ -162,10 +162,10 @@ function DonutChart({
 }) {
   const total = segments.reduce((s, seg) => s + seg.value, 0);
   if (total === 0) return null;
-  const cx = size / 2;
-  const cy = size / 2;
-  const r = size / 2 - 16;
-  const innerR = r * 0.6;
+  const cx = size / 2,
+    cy = size / 2;
+  const r = size / 2 - 16,
+    innerR = r * 0.6;
   let currentAngle = -90;
   const paths = segments.map((seg) => {
     const pct = seg.value / total;
@@ -173,14 +173,14 @@ function DonutChart({
     const startAngle = (currentAngle * Math.PI) / 180;
     const endAngle = ((currentAngle + angle) * Math.PI) / 180;
     currentAngle += angle;
-    const x1 = cx + r * Math.cos(startAngle);
-    const y1 = cy + r * Math.sin(startAngle);
-    const x2 = cx + r * Math.cos(endAngle);
-    const y2 = cy + r * Math.sin(endAngle);
-    const ix1 = cx + innerR * Math.cos(startAngle);
-    const iy1 = cy + innerR * Math.sin(startAngle);
-    const ix2 = cx + innerR * Math.cos(endAngle);
-    const iy2 = cy + innerR * Math.sin(endAngle);
+    const x1 = cx + r * Math.cos(startAngle),
+      y1 = cy + r * Math.sin(startAngle);
+    const x2 = cx + r * Math.cos(endAngle),
+      y2 = cy + r * Math.sin(endAngle);
+    const ix1 = cx + innerR * Math.cos(startAngle),
+      iy1 = cy + innerR * Math.sin(startAngle);
+    const ix2 = cx + innerR * Math.cos(endAngle),
+      iy2 = cy + innerR * Math.sin(endAngle);
     const largeArc = angle > 180 ? 1 : 0;
     return {
       d: `M ${x1} ${y1} A ${r} ${r} 0 ${largeArc} 1 ${x2} ${y2} L ${ix2} ${iy2} A ${innerR} ${innerR} 0 ${largeArc} 0 ${ix1} ${iy1} Z`,
@@ -323,6 +323,17 @@ export default function Dashboard() {
     Notification[]
   >([]);
   const [recentTransfers, setRecentTransfers] = useState<Transfer[]>([]);
+
+  // Hide balances — shared with Accounts page via localStorage
+  const [hideAll, setHideAll] = useState<boolean>(
+    () => localStorage.getItem(HIDE_ALL_KEY) === "true",
+  );
+  const toggleHideAll = () => {
+    const next = !hideAll;
+    setHideAll(next);
+    localStorage.setItem(HIDE_ALL_KEY, String(next));
+  };
+
   const [accountForm, setAccountForm] = useState({
     bank_name: "",
     account_name: "",
@@ -436,7 +447,7 @@ export default function Dashboard() {
             });
           }
         } catch (_) {
-          // prices unavailable, keep avg_buy_price
+          // prices unavailable
         }
       }
       setStocks(holdingsData);
@@ -453,7 +464,7 @@ export default function Dashboard() {
             if (prices[c.coin_id]) c.current_price = prices[c.coin_id].usd;
           });
         } catch (_) {
-          // prices unavailable, keep avg_buy_price
+          // prices unavailable
         }
       }
       setCrypto(cryptoData);
@@ -469,7 +480,6 @@ export default function Dashboard() {
       fetchAll(true);
     }, [fetchAll]),
   );
-
   useEffect(() => {
     fetchAll();
     fetchExchangeRates().then(setRates);
@@ -777,8 +787,8 @@ export default function Dashboard() {
       return;
     }
     setSaving(true);
-    let converted = transferAmount;
-    let rate = 1;
+    let converted = transferAmount,
+      rate = 1;
     if (fromAcc && toAcc && fromAcc.currency !== toAcc.currency) {
       const fr = rates[fromAcc.currency || "USD"] || 1;
       const tr = rates[toAcc.currency || "USD"] || 1;
@@ -910,7 +920,6 @@ export default function Dashboard() {
               icon: Bell,
               modal: null as null,
               color: "bg-muted text-foreground hover:bg-accent",
-              nav: "/notifications",
             },
           ].map((action) => (
             <button
@@ -936,25 +945,43 @@ export default function Dashboard() {
             <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
               Total Net Worth
             </p>
-            <p className="mt-1 text-4xl font-bold tracking-tight text-foreground">
-              {formatUSD(netWorth)}
-            </p>
+            <div className="mt-1 flex items-center gap-3">
+              <p className="text-4xl font-bold tracking-tight text-foreground">
+                {hideAll ? (
+                  <span className="tracking-widest text-muted-foreground">
+                    {HIDDEN}
+                  </span>
+                ) : (
+                  formatUSD(netWorth)
+                )}
+              </p>
+              <button
+                onClick={toggleHideAll}
+                className={`flex h-8 w-8 items-center justify-center rounded-lg border transition-colors ${hideAll ? "border-primary bg-primary/10 text-primary" : "border-border bg-card/50 text-muted-foreground hover:bg-accent hover:text-foreground"}`}
+              >
+                {hideAll ? (
+                  <EyeOff className="h-4 w-4" />
+                ) : (
+                  <Eye className="h-4 w-4" />
+                )}
+              </button>
+            </div>
             <div className="mt-2 flex flex-wrap items-center gap-4 text-xs text-muted-foreground">
               <span className="flex items-center gap-1">
                 <span className="h-2 w-2 rounded-full bg-indigo-500" />
-                Checking {formatUSD(checkingTotal)}
+                Checking {hideAll ? HIDDEN : formatUSD(checkingTotal)}
               </span>
               <span className="flex items-center gap-1">
                 <span className="h-2 w-2 rounded-full bg-primary" />
-                Savings {formatUSD(savingsTotal)}
+                Savings {hideAll ? HIDDEN : formatUSD(savingsTotal)}
               </span>
               <span className="flex items-center gap-1">
                 <span className="h-2 w-2 rounded-full bg-amber-500" />
-                Stocks {formatUSD(stocksValue)}
+                Stocks {hideAll ? HIDDEN : formatUSD(stocksValue)}
               </span>
               <span className="flex items-center gap-1">
                 <span className="h-2 w-2 rounded-full bg-orange-500" />
-                Crypto {formatUSD(cryptoValue)}
+                Crypto {hideAll ? HIDDEN : formatUSD(cryptoValue)}
               </span>
             </div>
           </div>
@@ -1003,7 +1030,7 @@ export default function Dashboard() {
             </span>
           </div>
           <p className="mt-3 text-lg font-bold text-foreground">
-            {formatUSD(checkingTotal)}
+            {hideAll ? HIDDEN : formatUSD(checkingTotal)}
           </p>
           <p className="text-xs text-muted-foreground">Checking</p>
         </button>
@@ -1021,10 +1048,10 @@ export default function Dashboard() {
             </span>
           </div>
           <p className="mt-3 text-lg font-bold text-foreground">
-            {formatUSD(savingsTotal)}
+            {hideAll ? HIDDEN : formatUSD(savingsTotal)}
           </p>
           <p className="text-xs text-muted-foreground">Savings</p>
-          {dailySavingsInterest > 0 && (
+          {dailySavingsInterest > 0 && !hideAll && (
             <p className="mt-1 text-[11px] text-primary">
               +{formatUSD(dailySavingsInterest)}/day
             </p>
@@ -1047,15 +1074,17 @@ export default function Dashboard() {
             </span>
           </div>
           <p className="mt-3 text-lg font-bold text-foreground">
-            {formatUSD(stocksValue)}
+            {hideAll ? HIDDEN : formatUSD(stocksValue)}
           </p>
           <p className="text-xs text-muted-foreground">Stocks</p>
-          <p
-            className={`mt-1 text-[11px] font-medium ${stocksPL >= 0 ? "text-primary" : "text-destructive"}`}
-          >
-            {stocksPL >= 0 ? "+" : ""}
-            {formatUSD(Math.abs(stocksPL))} P&L
-          </p>
+          {!hideAll && (
+            <p
+              className={`mt-1 text-[11px] font-medium ${stocksPL >= 0 ? "text-primary" : "text-destructive"}`}
+            >
+              {stocksPL >= 0 ? "+" : ""}
+              {formatUSD(Math.abs(stocksPL))} P&L
+            </p>
+          )}
         </button>
 
         <button
@@ -1074,15 +1103,17 @@ export default function Dashboard() {
             </span>
           </div>
           <p className="mt-3 text-lg font-bold text-foreground">
-            {formatUSD(cryptoValue)}
+            {hideAll ? HIDDEN : formatUSD(cryptoValue)}
           </p>
           <p className="text-xs text-muted-foreground">Crypto</p>
-          <p
-            className={`mt-1 text-[11px] font-medium ${cryptoPL >= 0 ? "text-primary" : "text-destructive"}`}
-          >
-            {cryptoPL >= 0 ? "+" : ""}
-            {formatUSD(Math.abs(cryptoPL))} P&L
-          </p>
+          {!hideAll && (
+            <p
+              className={`mt-1 text-[11px] font-medium ${cryptoPL >= 0 ? "text-primary" : "text-destructive"}`}
+            >
+              {cryptoPL >= 0 ? "+" : ""}
+              {formatUSD(Math.abs(cryptoPL))} P&L
+            </p>
+          )}
         </button>
       </div>
 
@@ -1121,12 +1152,19 @@ export default function Dashboard() {
                   </div>
                   <div className="text-right">
                     <p className="text-xs font-semibold text-foreground">
-                      {formatWithCurrency(acc.balance, acc.currency || "USD")}
+                      {hideAll
+                        ? HIDDEN
+                        : formatWithCurrency(
+                            acc.balance,
+                            acc.currency || "USD",
+                          )}
                     </p>
                     <p className="text-[11px] text-muted-foreground">
-                      {formatUSD(
-                        acc.balance / (rates[acc.currency || "USD"] || 1),
-                      )}
+                      {hideAll
+                        ? ""
+                        : formatUSD(
+                            acc.balance / (rates[acc.currency || "USD"] || 1),
+                          )}
                     </p>
                   </div>
                 </div>
@@ -1186,9 +1224,14 @@ export default function Dashboard() {
                     </div>
                     <div className="text-right">
                       <p className="text-xs font-semibold text-foreground">
-                        {formatWithCurrency(acc.balance, acc.currency || "USD")}
+                        {hideAll
+                          ? HIDDEN
+                          : formatWithCurrency(
+                              acc.balance,
+                              acc.currency || "USD",
+                            )}
                       </p>
-                      {isFlexible && (
+                      {isFlexible && !hideAll && (
                         <p className="text-[11px] text-primary">
                           +{formatWithCurrency(dailyInt, acc.currency || "USD")}
                           /day
@@ -1247,7 +1290,9 @@ export default function Dashboard() {
                         {formatDate(acc.lock_end_date!)}
                       </p>
                       <p className="text-[11px] text-primary">
-                        +{formatWithCurrency(interest, acc.currency || "USD")}
+                        {hideAll
+                          ? HIDDEN
+                          : `+${formatWithCurrency(interest, acc.currency || "USD")}`}
                       </p>
                     </div>
                   </div>
@@ -1288,10 +1333,9 @@ export default function Dashboard() {
                       {formatDate(t.transferred_at)}
                     </p>
                     <p className="text-[11px] font-medium text-foreground">
-                      {CURRENCY_SYMBOLS[t.from_currency] || ""}
-                      {Number(t.amount).toLocaleString("en-US", {
-                        minimumFractionDigits: 2,
-                      })}
+                      {hideAll
+                        ? HIDDEN
+                        : `${CURRENCY_SYMBOLS[t.from_currency] || ""}${Number(t.amount).toLocaleString("en-US", { minimumFractionDigits: 2 })}`}
                     </p>
                   </div>
                 </div>
@@ -1341,6 +1385,7 @@ export default function Dashboard() {
         </div>
       </div>
 
+      {/* Modals */}
       {activeModal === "account" && (
         <Modal
           onClose={() => setActiveModal(null)}

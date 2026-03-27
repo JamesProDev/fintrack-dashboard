@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from "react";
-import { Table2, RefreshCw, History } from "lucide-react";
+import { Table2, RefreshCw, History, Eye, EyeOff } from "lucide-react";
 import { supabase, getWorkspaceId } from "@/lib/supabase";
 import { formatDate } from "@/lib/format";
 import { EmptyState } from "@/components/EmptyState";
@@ -20,12 +20,15 @@ const CURRENCY_SYMBOLS: Record<string, string> = {
   AUD: "A$",
 };
 
+const HIDE_ALL_KEY = "fintrack_hide_all_balances";
+const HIDDEN = "••••••";
+
 async function fetchExchangeRates(): Promise<Record<string, number>> {
   try {
     const res = await fetch("https://open.er-api.com/v6/latest/USD");
     const data = await res.json();
     return data.rates || {};
-  } catch (_) {
+  } catch {
     return { EUR: 0.92, GBP: 0.79, USD: 1 };
   }
 }
@@ -45,7 +48,16 @@ export default function AccountsOverview() {
     EUR: 0.92,
     GBP: 0.79,
   });
+  const [hideAll, setHideAll] = useState<boolean>(
+    () => localStorage.getItem(HIDE_ALL_KEY) === "true",
+  );
   const workspaceId = getWorkspaceId();
+
+  const toggleHideAll = () => {
+    const next = !hideAll;
+    setHideAll(next);
+    localStorage.setItem(HIDE_ALL_KEY, String(next));
+  };
 
   const fetchData = useCallback(
     async (silent = false) => {
@@ -55,17 +67,14 @@ export default function AccountsOverview() {
       }
       if (!silent) setLoading(true);
       else setRefreshing(true);
-
       const { data, error } = await supabase
         .from("checking_accounts")
         .select("*")
         .eq("workspace_id", workspaceId)
         .eq("is_active", true)
         .order("created_at", { ascending: false });
-
       if (error) toast.error("Failed to load accounts");
       else setAccounts(data || []);
-
       if (!silent) setLoading(false);
       else setRefreshing(false);
     },
@@ -77,16 +86,15 @@ export default function AccountsOverview() {
       fetchData(true);
     }, [fetchData]),
   );
-
   useEffect(() => {
     fetchData();
     fetchExchangeRates().then(setRates);
   }, [fetchData]);
 
-  const totalInUSD = accounts.reduce((sum, acc) => {
-    const rate = rates[acc.currency || "USD"] || 1;
-    return sum + acc.balance / rate;
-  }, 0);
+  const totalInUSD = accounts.reduce(
+    (sum, acc) => sum + acc.balance / (rates[acc.currency || "USD"] || 1),
+    0,
+  );
 
   if (loading) {
     return (
@@ -109,16 +117,23 @@ export default function AccountsOverview() {
           <p className="mt-1 text-xs text-muted-foreground">
             Combined total:{" "}
             <span className="text-lg font-semibold text-primary">
-              $
-              {totalInUSD.toLocaleString("en-US", {
-                minimumFractionDigits: 2,
-                maximumFractionDigits: 2,
-              })}{" "}
-              USD
+              {hideAll
+                ? HIDDEN
+                : `$${totalInUSD.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USD`}
             </span>
           </p>
         </div>
         <div className="flex gap-2">
+          <button
+            onClick={toggleHideAll}
+            className={`flex h-8 w-8 items-center justify-center rounded-lg border transition-colors ${hideAll ? "border-primary bg-primary/10 text-primary" : "border-border bg-card text-muted-foreground hover:bg-accent hover:text-foreground"}`}
+          >
+            {hideAll ? (
+              <EyeOff className="h-3.5 w-3.5" />
+            ) : (
+              <Eye className="h-3.5 w-3.5" />
+            )}
+          </button>
           <button
             onClick={() => navigate("/accounts/history")}
             className="flex items-center gap-1.5 rounded-lg bg-muted px-3 py-2 text-xs font-medium text-foreground transition-colors hover:bg-accent"
@@ -190,16 +205,17 @@ export default function AccountsOverview() {
                       {acc.account_type || "checking"}
                     </td>
                     <td className="py-2.5 pr-4 text-xs text-foreground">
-                      {formatWithCurrency(acc.balance, acc.currency || "USD")}
+                      {hideAll
+                        ? HIDDEN
+                        : formatWithCurrency(
+                            acc.balance,
+                            acc.currency || "USD",
+                          )}
                     </td>
                     <td className="py-2.5 pr-4 text-xs text-muted-foreground">
-                      $
-                      {(
-                        acc.balance / (rates[acc.currency || "USD"] || 1)
-                      ).toLocaleString("en-US", {
-                        minimumFractionDigits: 2,
-                        maximumFractionDigits: 2,
-                      })}
+                      {hideAll
+                        ? HIDDEN
+                        : `$${(acc.balance / (rates[acc.currency || "USD"] || 1)).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
                     </td>
                     <td className="py-2.5 pr-4 text-xs text-muted-foreground">
                       {acc.currency || "USD"}
@@ -241,11 +257,9 @@ export default function AccountsOverview() {
                     Total
                   </td>
                   <td className="py-2.5 pr-4 text-xs font-bold text-primary">
-                    $
-                    {totalInUSD.toLocaleString("en-US", {
-                      minimumFractionDigits: 2,
-                      maximumFractionDigits: 2,
-                    })}
+                    {hideAll
+                      ? HIDDEN
+                      : `$${totalInUSD.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
                   </td>
                   <td colSpan={5} />
                 </tr>
